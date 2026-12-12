@@ -6,6 +6,8 @@
 
 ModelDock is a plugin-based Windows desktop tool for testing models locally or on Linux nodes over SSH. Manage models and runtime environments, test image classification and object detection, inspect results, and compare performance in one interface.
 
+> **Upgrading from 0.3.0 or earlier**　Version 0.4.0 uses a new update signing key. Close the application and run the [0.4.0 Windows x64 installer](https://github.com/whoarei/ModelDock/releases/download/v0.4.0/ModelDock_0.4.0_x64-setup.exe) manually once. You can then use in-app updates again.
+
 ## Features
 
 - **Local and remote testing**: Run models locally or on SSH Linux nodes, upload images, and retrieve results.

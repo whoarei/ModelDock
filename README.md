@@ -6,6 +6,8 @@
 
 ModelDock 是一款插件化的 Windows 桌面模型测试工具，支持在本机或通过 SSH 连接 Linux 节点运行模型。在统一界面中管理模型与运行环境、测试图像分类和目标检测、查看结果并比较性能。
 
+> **从 0.3.0 或更早版本升级**　0.4.0 更换了更新签名密钥。请退出应用后手动安装一次 [0.4.0 Windows x64 安装包](https://github.com/whoarei/ModelDock/releases/download/v0.4.0/ModelDock_0.4.0_x64-setup.exe)，之后可继续使用应用内更新。
+
 ## 软件特性
 
 - **本机与远程测试**：本机运行，或在 SSH Linux 节点执行任务、上传图片与取回结果。

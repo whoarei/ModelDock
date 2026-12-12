@@ -10,7 +10,9 @@
 
 ResNet 分类支持 18、34、50、101、152 的 ONNX 导出，具体输入输出见 [插件说明](../plugins/resnet/README.md)。在插件管理选择 onnx-directml 使用默认 DirectML 设备，加载时要求 DmlExecutionProvider 并关闭算子 CPU 回退。执行策略遵循 [ONNX Runtime DirectML 文档](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。环境准备成功仅代表依赖已就绪，模型兼容性由加载与实际运行验证。在具有 DirectML 适配器的 Windows 上设置环境变量 MODELDOCK_TEST_DIRECTML=1 运行硬件测试。
 
-已安装 0.3.0 的用户可在插件管理更新内置插件、准备环境并重新验证模型。旧模型和历史任务保留。SSH 节点先重新检查并部署控制器。旧版 SDK 的校验和模型适配器继续在原环境运行，控制器为 0.1.0 和 0.1.1 提供兼容的任务执行循环。
+0.4.0 起使用新的 Tauri 更新公钥，标识为 `A394CF4880E9C1FD`。0.3.0 及以前的版本只信任原公钥，须从 GitHub Releases 手动下载安装 0.4.0。先结束本机任务并退出应用，无需删除用户目录。升级测试使用内嵌新公钥的测试客户端，验证新密钥下的后续更新通道。
+
+升级后可在插件管理更新内置插件、准备环境并重新验证模型。旧模型和历史任务保留。SSH 节点先重新检查并部署控制器。旧版 SDK 的校验和模型适配器继续在原环境运行，控制器为 0.1.0 和 0.1.1 提供兼容的任务执行循环。
 
 批量分类可在工作台选择本机 UTF-8 CSV 作为标注。首行为 filename,class_id，其余每行一个基名和从零开始的类别编号。要求模型有类别文件，输入基名唯一，标注无重复、无遗漏和额外行。提交时固定映射，重测沿用该映射。命中率只计算成功样本，报告给出排除数及映射摘要。标注文件与图像名称需要匹配，使用 SSH 时 CSV 会上传至执行节点。
 
@@ -18,7 +20,7 @@ ResNet 分类支持 18、34、50、101、152 的 ONNX 导出，具体输入输�
 
 0.2.0 起，桌面安装版会在启动后检查新的稳定版，也可以从侧栏“应用更新”手动检查。查看更新说明后点击“下载并安装”，应用校验内容签名和版本后安装并重启。本机任务、权重下载或插件环境操作尚未完成时会阻止安装；网络与校验失败可重试。
 
-更新保留用户目录中的模型、插件环境与测试记录。浏览器开发预览不提供安装更新；0.1.0 试用包需要手动安装一次 0.2.0，之后可在线更新。首次正式安装包见 [v0.2.0](https://github.com/whoarei/ModelDock/releases/tag/v0.2.0)。
+更新保留用户目录中的模型、插件环境与测试记录。浏览器开发预览不提供安装更新；旧版用户请按上面的密钥迁移说明手动升级到 0.4.0。首次正式安装包见 [v0.2.0](https://github.com/whoarei/ModelDock/releases/tag/v0.2.0)。
 
 ## 从 URL 导入权重
 
@@ -94,7 +96,7 @@ npm run build --prefix apps/desktop
 
 推送 `v<应用版本>` 标签会先运行完整验证并构建 NSIS 包。配置仓库 Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后，构建器创建签名草稿，升级验证通过后才会发布稳定版。没有签名 Secret 时仅生成草稿 Release，不能将未签名包发布为在线更新。
 
-本地签名发布时，下载草稿安装包到 `<release-dir>`，使用首次发布的同一私钥：
+本地签名发布时，下载草稿安装包到 `<release-dir>`，使用与目标版本内置更新公钥匹配的私钥：
 
 ```sh
 cd apps/desktop
@@ -103,7 +105,7 @@ cd ../..
 uv run python scripts/release_assets.py <release-dir> --record
 ```
 
-将生成的 `release-signatures/v<版本>.json` 提交到 main，会触发 `Verify and publish locally signed release`。该文件只含公开签名、版本与安装包 SHA-256；流水线先检查草稿安装包摘要，再附加更新清单，并复用升级工作流测试下载、安装、重启和数据保留，通过后才发布为 latest。签名记录也可指定已通过验证的源构建，由流水线核对源码、安装包摘要后创建候选标签和草稿，无需重复构建。也可单独运行 `Verify signed application upgrade` 检查指定草稿标签。私钥必须独立安全备份；遗失后无法用现有安装版信任的公钥继续更新。仓库只保存公钥。
+将生成的 `release-signatures/v<版本>.json` 提交到 main，会触发 `Verify and publish locally signed release`。该文件只含公开签名、版本与安装包 SHA-256；流水线先检查草稿安装包摘要，再附加更新清单，并复用升级工作流测试下载、安装、重启和数据保留，通过后才发布为 latest。签名记录也可指定已通过验证的源构建，由流水线核对源码、安装包摘要后创建候选标签和草稿，无需重复构建。也可单独运行 `Verify signed application upgrade` 检查指定草稿标签。私钥必须独立安全备份，遗失后无法用现有安装版信任的公钥继续更新。仓库源码只保存公钥，自动签名从 GitHub Actions Secrets 读取私钥。
 
 ## 代码布局
 

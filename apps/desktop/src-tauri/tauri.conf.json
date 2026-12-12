@@ -52,7 +52,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDNjYwRDE2OUMxMDY4OUYKUldTZmFCQ2NGZzFtdklvNnhIaWhudG9abGducXdhUnJmN1dtOWZGaDdpVFdWZm1MREpSSW1LUnQK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEzOTRDRjQ4ODBFOUMxRkQKUldUOXdlbUFTTStVb3p6M21Kb0FQSmZ3OWFpTlYvYmV5SGdDdjlYWk9ndGZrNGhRekFVdW4xQ1UK",
       "endpoints": [
         "https://github.com/whoarei/ModelDock/releases/latest/download/latest.json"
       ],
