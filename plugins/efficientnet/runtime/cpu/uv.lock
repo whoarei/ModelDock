@@ -52,7 +52,7 @@ wheels = [
 
 [[package]]
 name = "modeldock-efficientnet-runtime"
-version = "0.1.0"
+version = "0.1.1"
 source = { virtual = "." }
 dependencies = [
     { name = "modeldock-sdk" },
@@ -61,14 +61,14 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "modeldock-sdk", path = "../../vendor/modeldock_sdk-0.1.0-py3-none-any.whl" },
+    { name = "modeldock-sdk", path = "../../vendor/modeldock_sdk-0.1.2-py3-none-any.whl" },
     { name = "onnxruntime", specifier = ">=1.20,<2" },
 ]
 
 [[package]]
 name = "modeldock-sdk"
-version = "0.1.0"
-source = { path = "../../vendor/modeldock_sdk-0.1.0-py3-none-any.whl" }
+version = "0.1.2"
+source = { path = "../../vendor/modeldock_sdk-0.1.2-py3-none-any.whl" }
 dependencies = [
     { name = "jsonschema" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -77,7 +77,7 @@ dependencies = [
     { name = "pillow" },
 ]
 wheels = [
-    { filename = "modeldock_sdk-0.1.0-py3-none-any.whl", hash = "sha256:5dc868e805c470870124b63656ad8a8d1c294007ee47eb24412065701d94f5a8" },
+    { filename = "modeldock_sdk-0.1.2-py3-none-any.whl", hash = "sha256:e458771a7cefe53c81cc899d0d6ce22d07029ea0f14679e44cd93df3355e12c7" },
 ]
 
 [package.metadata]

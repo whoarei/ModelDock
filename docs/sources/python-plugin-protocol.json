@@ -3,11 +3,11 @@
   "project": "ModelDock · 模型坞",
   "subtitle": "插件开发与模型接入约定",
   "documentId": "modeldock-python-plugin-protocol",
-  "updated": "2026-11-14",
-  "version": "0.4 · SDK 0.1.1",
+  "updated": "2026-12-12",
+  "version": "0.5 · SDK 0.1.2",
   "eyebrow": "插件作者参考 / 清单 · Python API · 结果协议",
-  "introHtml": "<p class=\"lead\">定义 Python 模型插件怎样被安装、加载和执行，以及如何向 ModelDock 返回可校验、可展示的结果。本机与 SSH 节点使用同一套接口。</p><div class=\"callout\"><strong>本文是插件协议的独立定义来源。</strong>仓库已提供 SDK/Worker 0.1.1（兼容 0.1.0 生命周期） 源码与随插件分发的 wheel；尚未发布独立 PyPI 包。当前实现范围见下表，后续扩展仍保留规划标识。系统调度见 <a href=\"technical-plan.html\">技术方案</a>，产品验收见 <a href=\"product-plan.html\">产品方案</a>。</div>",
-  "footer": "ModelDock · Python 插件协议草案 · 2026-11-14",
+  "introHtml": "<p class=\"lead\">定义 Python 模型插件怎样被安装、加载和执行，以及如何向 ModelDock 返回可校验、可展示的结果。本机与 SSH 节点使用同一套接口。</p><div class=\"callout\"><strong>本文是插件协议的独立定义来源。</strong>仓库已提供 SDK/Worker 0.1.2（兼容 0.1.0 生命周期） 源码与随插件分发的 wheel；尚未发布独立 PyPI 包。当前实现范围见下表，后续扩展仍保留规划标识。系统调度见 <a href=\"technical-plan.html\">技术方案</a>，产品验收见 <a href=\"product-plan.html\">产品方案</a>。</div>",
+  "footer": "ModelDock · Python 插件协议草案 · 2026-12-12",
   "sections": [
     {
       "id": "scope",
@@ -15,8 +15,13 @@
       "html": "<p>协议面向使用 Python 接入图像分类与目标检测模型的插件作者。文中的“必须”表示拟定的接入要求，“可选”表示不影响基础接入的扩展能力；未稳定的扩展接口可通过版本化评审调整。</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">主体</th><th scope=\"col\">负责内容</th></tr></thead><tbody><tr><td>插件</td><td>声明支持模型和依赖，实现模型加载、推理及前后处理，返回统一预测结果。</td></tr><tr><td>SDK / Worker</td><td>校验调用与结果、解析节点文件、提供上下文、计时、取消检查和产物写入。</td></tr><tr><td>应用与节点控制器</td><td>管理 uv 环境、SSH 与文件传输、任务队列、事件、报告与可视化。</td></tr></tbody></table></div>\n<p>插件不直接连接 SSH，不操作桌面控件，不自行安装依赖，也不向应用写入自定义控制消息。Python 虚拟环境用于依赖隔离；插件以节点用户权限执行，首版使用可信插件。</p>\n<p>一个节点上的一个插件对应一个启用环境。插件可以支持多个模型；同一支持模型可以导入多套权重，形成不同模型实例。运行任务选择某个节点上的实例部署记录。</p>"
     },
     {
+      "id": "runtime-0-1-2",
+      "title": "SDK 0.1.2 · 运行方案和兼容性",
+      "html": "<h3>加载阶段</h3><p>基础接口保持 load / predict / close。Worker 在验证和任务的 load 阶段提供 <code>instance[\"execution\"][\"profile_id\"]</code>，值为当前已启用的 runtime_profiles[].id 字符串。该字段与原有 threads 并存，无返回值。插件无需实现新方法。旧 SDK 未提供该字段时，适配器保持原有默认行为。依赖此字段的插件应将 sdk_version 设为 <code>&gt;=0.1.2,&lt;0.2</code> 并锁定 SDK wheel。</p><p>选择方案后，插件负责加载匹配的运行后端。后端缺失或设备不兼容时加载失败并调用 close，禁止将失败的 GPU 测试报告为 CPU 成功。describe/1 的 providers 按实际会话顺序给出，报告另存 profile。切换插件包或环境后旧实例需重新验证。</p><h3>参考实现</h3><p>EfficientNet、YOLO 和 ResNet 默认使用 onnx-cpu。Windows x64 的 onnx-directml 方案使用默认 DirectML 设备，顺序执行，关闭内存模式及算子 CPU 回退。ResNet 参考插件使用 RGB 短边 256、中心裁剪 224×224、ImageNet 归一化、单个 NCHW float32 输入和 [1, C] logits 输出。现有分类和检测解码规则保持不变。</p><h3>兼容与结果</h3><p>控制器对 SDK 0.1.0 和 0.1.1 使用兼容的任务循环，保留原有插件依赖、验证入口及结果约定。内部 worker/1 进度通道由平台管理。插件只需通过 Context 访问任务信息与产物接口。classification/1 不增加标注字段，平台可基于批量结果生成 classification-evaluation/1，K 取实际返回列表长度，失败样本单独计数。</p>"
+    },
+    {
       "id": "implementation-0-1-0",
-      "title": "0.1.0 当前实现范围",
+      "title": "0.1.0 首版范围",
       "html": "<div class=\"table-wrap\"><table><thead><tr><th>能力</th><th>0.1.0 实现与边界</th></tr></thead><tbody><tr><td>基础接口</td><td>load / predict / close；model 和 instance 为 dict，sample 为 Sample 数据类，context 为 Context。</td></tr><tr><td>模型配置</td><td>model[\"config_data\"] 为已加载 JSON 配置；instance[\"weight_path\"]、[\"labels\"]、[\"effective_parameters\"] 为已解析任务数据。</td></tr><tr><td>分阶段接口</td><td>继承 modeldock_sdk.StagedPlugin，SDK 提供 predict 包装与边界计时；普通插件仅统计预测调用总耗时。</td></tr><tr><td>可视化产物</td><td>context.artifacts.write_bytes 登记有效 PNG/JPEG，最大 32 MB；Prediction 引用产物，应用按需预览。</td></tr><tr><td>运行与版本</td><td>清单主版本 1，分类/检测结果版本 1；SDK/Worker 0.1.0，uv 0.13.6，参考插件运行 Python 3.12.14。</td></tr><tr><td>未开放部分</td><td>GPU 参考环境、纯推理张量基准、视频及标注评估尚未开放；正式 JSON Schema 文件和独立接入 CLI 后续提供。</td></tr></tbody></table></div><p>开发者可从 plugins/efficientnet 和 plugins/yolo 复制完整接入结构。修改 SDK 时，先通过 scripts/prepare_plugins.py 重建 wheel 和摘要锁定，再准备桌面资源；正常测试不解析或升级依赖。</p>"
     },
     {

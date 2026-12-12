@@ -28,7 +28,11 @@ export interface Plugin {
     name: string;
     version: string;
     models: ModelSpec[];
-    runtime_profiles: { id: string; providers: string[] }[];
+    runtime_profiles: {
+      id: string;
+      providers: string[];
+      platforms: string[];
+    }[];
   };
 }
 export interface Installation {
@@ -51,6 +55,8 @@ export interface Model {
   state: string;
   parameters: Params;
   labels?: string[];
+  validation_fingerprint?: string;
+  plugin_digest?: string;
   weight: { sha256: string; size: number; path: string };
   error?: string;
   validation?: { parameters: Params; providers?: string[] | null };
@@ -118,6 +124,10 @@ export interface Task {
   error?: string;
   metrics?: Metrics;
   results?: Result[];
+  timing_series?: number[];
+  matched?: number;
+  offset?: number;
+  report_warning?: string;
   logs?: string;
   report?: Record<string, any>;
   resources?: { rss_mb: number; elapsed: number }[];
@@ -132,6 +142,7 @@ export interface Snapshot {
     data_dir: string;
   };
   nodes: Node[];
+  builtin_updates?: string[];
   plugins: Plugin[];
   installations: Installation[];
   models: Model[];
@@ -146,6 +157,7 @@ export const terminal = new Set([
 export const stateLabel: Record<string, string> = {
   unavailable: "环境或模型未就绪",
   outdated: "需要更新",
+  stale: "待重新验证",
   uninstalling: "卸载中",
   QUEUED: "排队中",
   PREPARING: "准备中",
@@ -165,3 +177,22 @@ export const stateLabel: Record<string, string> = {
   trusted: "指纹已信任",
   unreachable: "不可达",
 };
+
+export interface DownloadState {
+  id: string;
+  state:
+    | "queued"
+    | "downloading"
+    | "cancelling"
+    | "succeeded"
+    | "failed"
+    | "cancelled";
+  received: number;
+  total: number | null;
+  filename: string;
+  path?: string;
+  sha256?: string;
+  verified?: boolean;
+  error?: string;
+  labels_path?: string;
+}

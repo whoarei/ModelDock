@@ -3,6 +3,8 @@ import contextlib
 import importlib
 import importlib.metadata
 import json
+import hashlib
+import os
 import platform
 import sys
 import time
@@ -11,7 +13,6 @@ from pathlib import Path
 import numpy as np
 from modeldock_sdk import Context, PluginError, Sample, StagedPlugin, validate_prediction
 from modeldock_sdk.manifest import inside
-from modeldock_sdk.metadata import collect_model_metadata
 
 
 def load(descriptor, context, overrides=None, threads=1):
@@ -43,7 +44,7 @@ def load(descriptor, context, overrides=None, threads=1):
     instance.update(
         weight_path=instance["weight"]["path"],
         effective_parameters=params,
-        execution=dict(threads=threads),
+        execution=dict(threads=threads, profile_id=descriptor["installation"]["profile_id"]),
     )
     sys.path.insert(0, package["path"])
     module, name = package["manifest"]["entrypoint"].split(":")
@@ -66,8 +67,10 @@ def load(descriptor, context, overrides=None, threads=1):
 
 
 def validate_model(path):
+    from modeldock_sdk.metadata import collect_model_metadata
+
     descriptor = json.loads(Path(path).read_text(encoding="utf-8"))
-    context = Context("validation", "local", Path(path).parent)
+    context = Context("validation", os.environ.get("MODELDOCK_NODE_ID", "local"), Path(path).parent)
     with contextlib.redirect_stdout(sys.stderr):
         plugin, model, instance, params = load(descriptor, context)
         try:
@@ -79,14 +82,31 @@ def validate_model(path):
     print(json.dumps(metadata, ensure_ascii=False, allow_nan=False))
 
 
-def run(ident):
-    from modeldock import store
+def digest(path):
+    with Path(path).open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
 
-    directory = store.root() / "jobs" / ident
+
+def publish(path, data):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def run(ident):
+    directory = Path(os.environ["MODELDOCK_DATA_DIR"]) / "jobs" / ident
+
+    def progress(**fields):
+        # Only the controller may transition a job. Each line is one complete event.
+        with (directory / "progress.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(protocol="worker/1", **fields), allow_nan=False) + "\n")
+
+    progress(pid=os.getpid())
     config = json.loads((directory / "task.json").read_text(encoding="utf-8"))
-    context = Context(ident, store.job(ident)["node_id"], directory)
+    context = Context(ident, config["node_id"], directory)
     plugin = None
     records = []
+    failures = 0
     fatal = None
     cancelled = False
     loaded = 0
@@ -95,17 +115,14 @@ def run(ident):
     processing_wall = 0
     try:
         context.raise_if_cancelled()
-        if (
-            store.digest(config["instance"]["weight"]["path"])
-            != config["instance"]["weight"]["sha256"]
-        ):
+        if digest(config["instance"]["weight"]["path"]) != config["instance"]["weight"]["sha256"]:
             raise ValueError("权重文件发生变化")
         start = time.perf_counter_ns()
         plugin, model, instance, params = load(
             config, context, config.get("parameters"), config["threads"]
         )
         loaded = (time.perf_counter_ns() - start) / 1e6
-        store.update_job(ident, state="RUNNING", phase="warmup", load_ms=loaded)
+        progress(phase="warmup", load_ms=loaded)
         context.phase = "warmup"
         for index in range(config["warmup"]):
             context.raise_if_cancelled()
@@ -117,7 +134,7 @@ def run(ident):
                 if exc.scope != "sample":
                     raise
         context.phase = "measurement"
-        store.update_job(ident, phase="measurement")
+        progress(phase="measurement")
         loop_started = time.perf_counter_ns()
         last_update = 0
         try:
@@ -173,17 +190,15 @@ def run(ident):
                     record["error"] = exc.as_dict()
                     if exc.scope != "sample":
                         raise
-                records.append(record)
+                # Keep only the small timing/index projection in memory.
                 # Persist before publishing the completed count. Forced cancellation
                 # must retain every sample already shown as completed in the UI.
                 with (directory / "results.jsonl").open("a", encoding="utf-8") as output:
                     output.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+                records.append({k: record[k] for k in ("status", "sample_id", "timings_ms")})
+                failures += record["status"] != "succeeded"
                 if time.monotonic() - last_update > 0.2:
-                    store.update_job(
-                        ident,
-                        completed=len(records),
-                        failed=sum(r["status"] != "succeeded" for r in records),
-                    )
+                    progress(completed=len(records), failed=failures)
                     last_update = time.monotonic()
         finally:
             processing_wall = (time.perf_counter_ns() - loop_started) / 1e6
@@ -210,10 +225,7 @@ def run(ident):
             except Exception as exc:
                 context.log("warning", "资源释放失败", dict(message=str(exc)))
     try:
-        if (
-            store.digest(config["instance"]["weight"]["path"])
-            != config["instance"]["weight"]["sha256"]
-        ):
+        if digest(config["instance"]["weight"]["path"]) != config["instance"]["weight"]["sha256"]:
             fatal = dict(code="WEIGHT_CHANGED", message="测试期间权重发生变化", phase="finalize")
     except Exception as exc:
         fatal = dict(code="WEIGHT_CHANGED", message=str(exc), phase="finalize")
@@ -247,7 +259,7 @@ def run(ident):
     preview_dir = directory / "previews"
     preview_dir.mkdir(exist_ok=True)
     if records:
-        store.update_job(ident, phase="artifacts", completed=len(records), failed=metrics["failed"])
+        progress(phase="artifacts", completed=len(records), failed=metrics["failed"])
     for record in records:
         if (directory / "cancel").exists():
             cancelled = True
@@ -262,13 +274,10 @@ def run(ident):
         except Exception as exc:
             context.log("warning", "预览生成失败", dict(message=str(exc)))
     metrics["artifact_write_ms"] = (time.perf_counter_ns() - artifacts_start) / 1e6
-    with (directory / "results.jsonl").open("w", encoding="utf-8") as output:
-        for row in records:
-            output.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
     dependencies = {}
     verification_started = time.perf_counter_ns()
     try:
-        if any(store.digest(item["path"]) != item["sha256"] for item in config["inputs"]):
+        if any(digest(item["path"]) != item["sha256"] for item in config["inputs"]):
             raise ValueError("测试期间输入文件发生变化")
     except Exception as exc:
         fatal = dict(
@@ -316,7 +325,7 @@ def run(ident):
         python=sys.version.split()[0],
         dependencies=dependencies,
         metrics=metrics,
-        resources=store.job(ident).get("resources", []),
+        resources=[],
         artifacts=list(context.artifacts.registry.values()),
         percentile_method="linear",
         mode="pipeline",
@@ -325,10 +334,7 @@ def run(ident):
         complete=not cancelled and fatal is None and len(records) == config["iterations"],
         fatal_error=fatal,
     )
-    (directory / "report.json").write_text(
-        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False),
-        encoding="utf-8",
-    )
+    publish(directory / "report.json", report)
     if (directory / "cancel").exists():
         cancelled = True
     state = (
@@ -340,15 +346,18 @@ def run(ident):
         if len(success) != len(records)
         else "SUCCEEDED"
     )
-    store.update_job(
-        ident,
-        state=state,
-        phase="finished",
-        completed=len(records),
-        failed=metrics["failed"],
-        metrics=metrics,
-        finished_at=time.time(),
-        error=fatal["message"] if fatal else None,
+    publish(
+        directory / "outcome.json",
+        dict(
+            protocol="worker/1",
+            state=state,
+            phase="finished",
+            completed=len(records),
+            failed=metrics["failed"],
+            metrics=metrics,
+            finished_at=time.time(),
+            error=fatal["message"] if fatal else None,
+        ),
     )
 
 

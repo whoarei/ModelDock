@@ -2510,3 +2510,6 @@ th {
 .model-chooser select {
   width: 100%;
 }
+
+.result-pages {display:flex;justify-content:flex-end;align-items:center;gap:12px;padding:8px 16px;font-size:12px;}
+.plugin-runtime select {min-width:0;max-width:100%;flex:1;}

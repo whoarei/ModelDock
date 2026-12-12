@@ -10,6 +10,7 @@ from pathlib import Path
 from modeldock_sdk.manifest import inside, read_manifest
 
 from . import store
+from .resources import process_birth
 
 
 def unpack(archive, target):
@@ -31,7 +32,7 @@ def unpack(archive, target):
         bundle.extractall(target)
 
 
-def register(path, *, only_if_missing=False):
+def register(path, *, only_if_missing=False, stage_only=False):
     source = Path(path).resolve()
     staging = store.root() / "staging" / store.uid()
     staging.parent.mkdir(parents=True, exist_ok=True)
@@ -77,6 +78,8 @@ def register(path, *, only_if_missing=False):
             path=str(target),
             imported_at=time.time(),
         )
+        if stage_only:
+            return value
         if only_if_missing:
             with store.connect() as db:
                 db.execute(
@@ -87,24 +90,68 @@ def register(path, *, only_if_missing=False):
                     "SELECT value FROM items WHERE kind='plugin' AND id=?", (ident,)
                 ).fetchone()
             return json.loads(row[0])
-        previous = store.get("plugin", ident)
-        active = store.get("installation", ident)
-        if active and active.get("state") == "preparing":
-            raise ValueError("插件正在准备环境，请等待完成后再导入")
-        if (
-            previous
-            and previous["digest"] != package_digest
-            and any(j["plugin_id"] == ident for j in store.active_jobs())
-        ):
-            raise ValueError("插件有未完成任务，不能替换插件包")
-        store.put("plugin", ident, value)
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            items = {
+                row[0]: json.loads(row[1])
+                for row in db.execute(
+                    "SELECT kind,value FROM items WHERE id=? AND kind IN ('plugin','installation')",
+                    (ident,),
+                )
+            }
+            active = items.get("installation")
+            if active and active["state"] in ("preparing", "uninstalling"):
+                raise ValueError("插件正在维护，请等待完成后再导入")
+            if items.get("plugin", {}).get("digest") != package_digest and any(
+                j["plugin_id"] == ident for j in store.active_jobs(db)
+            ):
+                raise ValueError("插件有未完成任务，不能替换插件包")
+            db.execute(
+                "INSERT INTO items VALUES('plugin',?,?) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value",
+                (ident, json.dumps(value, ensure_ascii=False)),
+            )
         return value
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
 
-def install(ident, profile_id):
+def transition(operation, replacement, *, match_owner=False):
+    """Publish only while the same operation still owns this installation."""
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT value FROM items WHERE kind='installation' AND id=?", (operation["id"],)
+        ).fetchone()
+        current = json.loads(row[0]) if row else None
+        keys = ["state", "operation_id", "started_at"]
+        if match_owner:
+            keys += ["prepare_pid", "prepare_birth"]
+        if not current or any(current.get(k) != operation.get(k) for k in keys):
+            return False
+        if replacement is None:
+            db.execute("DELETE FROM items WHERE kind='installation' AND id=?", (operation["id"],))
+        else:
+            db.execute(
+                "UPDATE items SET value=? WHERE kind='installation' AND id=?",
+                (json.dumps(replacement), operation["id"]),
+            )
+        return True
+
+
+def rollback(operation, message):
+    previous = operation.get("previous")
+    if previous and previous.get("state") == "ready" and operation["state"] == "preparing":
+        value = dict(previous, last_error=message)
+    else:
+        value = dict(operation, state="failed", error=message)
+        value.pop("previous", None)
+    return transition(operation, value, match_owner=True)
+
+
+def install(ident, profile_id, expected_digest=None):
     plugin = store.get("plugin", ident)
+    if expected_digest and (not plugin or plugin["digest"] != expected_digest):
+        raise ValueError("插件包已变化，请刷新后重试")
     if not plugin:
         raise ValueError("插件不存在")
     profile = next(
@@ -117,6 +164,11 @@ def install(ident, profile_id):
         raise ValueError("该插件仍有未完成任务")
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        current_plugin = db.execute(
+            "SELECT value FROM items WHERE kind='plugin' AND id=?", (ident,)
+        ).fetchone()
+        if not current_plugin or json.loads(current_plugin[0])["digest"] != plugin["digest"]:
+            raise ValueError("插件已更新，请刷新后重试")
         if any(j["plugin_id"] == ident for j in store.active_jobs(db)):
             raise ValueError("该插件仍有未完成任务")
         row = db.execute(
@@ -128,6 +180,7 @@ def install(ident, profile_id):
         value = dict(
             id=ident,
             state="preparing",
+            operation_id=store.uid(),
             profile_id=profile_id,
             plugin_digest=plugin["digest"],
             previous=previous,
@@ -137,31 +190,37 @@ def install(ident, profile_id):
             "INSERT INTO items VALUES('installation',?,?) ON CONFLICT(kind,id) DO UPDATE SET value=excluded.value",
             (ident, json.dumps(value)),
         )
-    child = store.spawn_controller("prepare", ident)
-    from .resources import process_birth
-
-    with store.connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT value FROM items WHERE kind='installation' AND id=?", (ident,)
-        ).fetchone()
-        current = json.loads(row[0]) if row else None
-        if current and current["state"] == "preparing":
-            current.update(prepare_pid=child.pid, prepare_birth=process_birth(child.pid))
-            db.execute(
-                "UPDATE items SET value=? WHERE kind='installation' AND id=?",
-                (json.dumps(current), ident),
-            )
+    try:
+        child = store.spawn_controller("prepare", ident, value["operation_id"])
+    except Exception as exc:
+        rollback(value, str(exc))
+        raise
+    transition(
+        value,
+        dict(value, prepare_pid=child.pid, prepare_birth=process_birth(child.pid)),
+        match_owner=True,
+    )
     return value
 
 
-def prepare(ident):
+def prepare(ident, operation_id):
     installation = store.get("installation", ident)
-    if not installation or installation["state"] != "preparing":
+    if (
+        not installation
+        or installation["state"] != "preparing"
+        or installation.get("operation_id") != operation_id
+    ):
         return
-    from .resources import process_birth
-
     installation.update(prepare_pid=os.getpid(), prepare_birth=process_birth(os.getpid()))
+    if not transition(installation, installation):
+        return
+    try:
+        _prepare(ident, installation)
+    except Exception as exc:
+        rollback(installation, str(exc))
+
+
+def _prepare(ident, installation):
     previous = installation.get("previous")
     plugin = store.get("plugin", ident)
     profile = next(
@@ -170,7 +229,8 @@ def prepare(ident):
     project = inside(plugin["path"], profile["project_dir"])
     logfile = store.root() / "plugins" / ident / "prepare.log"
     installation["log_path"] = str(logfile)
-    store.put("installation", ident, installation)
+    if not transition(installation, installation):
+        return
     environment = store.root() / "plugins" / ident / "envs" / store.uid()
     try:
         uv = store.uv_binary()
@@ -221,7 +281,8 @@ def prepare(ident):
                 + store.digest(project / "uv.lock")
             ).encode()
         ).hexdigest()
-        installation.update(
+        ready = dict(
+            installation,
             state="ready",
             environment=str(environment),
             python=python,
@@ -231,19 +292,15 @@ def prepare(ident):
             error=None,
             ready_at=time.time(),
         )
-        installation.pop("previous", None)
-        store.put("installation", ident, installation)
+        ready.pop("previous", None)
+        if not transition(installation, ready):
+            shutil.rmtree(environment, ignore_errors=True)
+            return
         if previous and previous.get("environment") and previous["environment"] != str(environment):
             shutil.rmtree(previous["environment"], ignore_errors=True)
     except Exception as exc:
         shutil.rmtree(environment, ignore_errors=True)
-        if previous and previous.get("state") == "ready":
-            previous["last_error"] = str(exc)
-            store.put("installation", ident, previous)
-        else:
-            installation.pop("previous", None)
-            installation.update(state="failed", error=str(exc))
-            store.put("installation", ident, installation)
+        rollback(installation, str(exc))
 
 
 def uninstall(ident):
@@ -255,15 +312,27 @@ def uninstall(ident):
             "SELECT value FROM items WHERE kind='installation' AND id=?", (ident,)
         ).fetchone()
         installation = json.loads(row[0]) if row else None
-        if installation and installation["state"] == "preparing":
+        if installation and installation["state"] in ("preparing", "uninstalling"):
             raise ValueError("请等待环境准备结束")
         if installation:
-            changed = {**installation, "state": "uninstalling"}
+            changed = dict(
+                installation,
+                state="uninstalling",
+                operation_id=store.uid(),
+                started_at=time.time(),
+                prepare_pid=os.getpid(),
+                prepare_birth=process_birth(os.getpid()),
+            )
             db.execute(
                 "UPDATE items SET value=? WHERE kind='installation' AND id=?",
                 (json.dumps(changed), ident),
             )
-    if installation and installation.get("environment"):
-        shutil.rmtree(installation["environment"], ignore_errors=True)
-    store.delete("installation", ident)
+    if installation:
+        try:
+            if installation.get("environment") and Path(installation["environment"]).exists():
+                shutil.rmtree(installation["environment"])
+            transition(changed, None)
+        except OSError as exc:
+            rollback(changed, str(exc))
+            raise
     return dict(ok=True)

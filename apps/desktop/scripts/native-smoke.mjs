@@ -99,7 +99,7 @@ try {
   }
   let state = await api("state");
   assert.equal(state.version, version);
-  for (const name of ["efficientnet", "yolo", "timm"]) {
+  for (const name of ["efficientnet", "resnet", "yolo", "timm"]) {
     await api("install_plugin", {
       plugin_id: name,
       profile_id: name === "timm" ? "torch-cpu" : "onnx-cpu",
@@ -131,11 +131,20 @@ try {
     .manifest.models.find(
       (m) => m.name === "mobilenetv3_small_050.lamb_in1k",
     ).id;
-  for (const [name, plugin, model, weight, labels, parameters] of [
+  const suffix = Date.now().toString(36);
+  for (const [title, plugin, model, weight, labels, parameters] of [
     [
       "颜色分类 · Windows 原生",
       "efficientnet",
       "efficientnet_b0",
+      "color-classifier.onnx",
+      "classification-labels.txt",
+      { top_k: 2 },
+    ],
+    [
+      "ResNet 分类 · Windows 原生",
+      "resnet",
+      "resnet18",
       "color-classifier.onnx",
       "classification-labels.txt",
       { top_k: 2 },
@@ -157,6 +166,7 @@ try {
       { num_classes: 3, top_k: 2 },
     ],
   ]) {
+    const name = title + " " + suffix;
     let weightPath = path.join(fixtures, weight);
     if (["efficientnet", "timm"].includes(plugin)) {
       const expectedBytes = plugin === "timm" ? timmBytes : weightBytes;
@@ -215,7 +225,7 @@ try {
     }
     assert.equal(result.state, "SUCCEEDED", JSON.stringify(result));
     assert(result.metrics.stages.inference_ms.mean > 0);
-    if (plugin === "efficientnet")
+    if (plugin === "efficientnet" || plugin === "resnet")
       assert.equal(result.results[0].prediction.top_k[0].label, "red");
     else if (plugin === "timm")
       assert.equal(result.results[0].prediction.top_k[0].label, "green");
@@ -235,16 +245,15 @@ try {
       path: path.join(output, plugin + ".png"),
       fullPage: true,
     });
-    const exported = await api("export", { task_id: task.id, format: "json" });
+    const paged = await api("task_detail", {
+      task_id: task.id,
+      limit: 1,
+      offset: 0,
+    });
+    assert.equal(paged.matched, 1);
+    assert(paged.sample_pid);
     const destination = path.join(output, plugin + "-export.json");
-    await page.evaluate(
-      ({ destination, text }) =>
-        window.__TAURI_INTERNALS__.invoke("write_file", {
-          path: destination,
-          bytes: Array.from(new TextEncoder().encode(text)),
-        }),
-      { destination, text: exported.content },
-    );
+    await api("export", { task_id: task.id, format: "json", destination });
     assert.equal(
       JSON.parse(await fs.readFile(destination, "utf8")).id,
       task.id,
@@ -264,7 +273,8 @@ try {
           "managed Python",
           "isolated uv environments",
           "URL weights and SHA-256 verification",
-          "classification",
+          "classification and ResNet",
+          "worker PID, result pages and streamed export",
           "timm CPU classification and tensor checkpoint",
           "detection and NMS",
           "preview",

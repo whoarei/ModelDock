@@ -50,11 +50,25 @@ class OnnxVision(StagedPlugin):
         options = ort.SessionOptions()
         options.intra_op_num_threads = int(instance.get("execution", {}).get("threads", 1))
         options.inter_op_num_threads = 1
+        directml = instance.get("execution", {}).get("profile_id") == "onnx-directml"
+        provider = "DmlExecutionProvider" if directml else "CPUExecutionProvider"
+        if directml:
+            if provider not in ort.get_available_providers():
+                raise PluginError(
+                    "当前环境没有 DirectML，请检查运行方案和显卡驱动",
+                    "PROVIDER_UNAVAILABLE",
+                    "load",
+                )
+            options.enable_mem_pattern = False
+            options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            options.add_session_config_entry("session.disable_cpu_ep_fallback", "1")
         self.session = ort.InferenceSession(
-            instance["weight_path"],
-            sess_options=options,
-            providers=["CPUExecutionProvider"],
+            instance["weight_path"], sess_options=options, providers=[provider]
         )
+        if directml:
+            self.session.disable_fallback()
+            if self.session.get_providers()[:1] != [provider]:
+                raise PluginError("DirectML 加载失败，未切换到 CPU", "PROVIDER_UNAVAILABLE", "load")
         inputs = self.session.get_inputs()
         if len(inputs) != 1 or inputs[0].type != "tensor(float)" or len(inputs[0].shape) != 4:
             raise PluginError(

@@ -1,0 +1,108 @@
+{
+  "schema_version": "1",
+  "id": "resnet",
+  "name": "ResNet 图像分类",
+  "version": "0.1.0",
+  "sdk_version": ">=0.1.2,<0.2",
+  "entrypoint": "adapter:Plugin",
+  "runtime_profiles": [
+    {
+      "id": "onnx-cpu",
+      "project_dir": "runtime/cpu",
+      "platforms": [
+        "windows-x86_64",
+        "linux-x86_64"
+      ],
+      "providers": [
+        "CPUExecutionProvider"
+      ]
+    },
+    {
+      "id": "onnx-directml",
+      "project_dir": "runtime/directml",
+      "platforms": [
+        "windows-x86_64"
+      ],
+      "providers": [
+        "DmlExecutionProvider"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "resnet18",
+      "name": "ResNet-18",
+      "task": "classification",
+      "result_schema": "classification/1",
+      "weight_formats": [
+        "onnx"
+      ],
+      "config": "configs/imagenet.json",
+      "parameter_schema": "schemas/params.json",
+      "capabilities": {
+        "timing_mode": "staged",
+        "pure_inference_benchmark": false
+      }
+    },
+    {
+      "id": "resnet34",
+      "name": "ResNet-34",
+      "task": "classification",
+      "result_schema": "classification/1",
+      "weight_formats": [
+        "onnx"
+      ],
+      "config": "configs/imagenet.json",
+      "parameter_schema": "schemas/params.json",
+      "capabilities": {
+        "timing_mode": "staged",
+        "pure_inference_benchmark": false
+      }
+    },
+    {
+      "id": "resnet50",
+      "name": "ResNet-50",
+      "task": "classification",
+      "result_schema": "classification/1",
+      "weight_formats": [
+        "onnx"
+      ],
+      "config": "configs/imagenet.json",
+      "parameter_schema": "schemas/params.json",
+      "capabilities": {
+        "timing_mode": "staged",
+        "pure_inference_benchmark": false
+      }
+    },
+    {
+      "id": "resnet101",
+      "name": "ResNet-101",
+      "task": "classification",
+      "result_schema": "classification/1",
+      "weight_formats": [
+        "onnx"
+      ],
+      "config": "configs/imagenet.json",
+      "parameter_schema": "schemas/params.json",
+      "capabilities": {
+        "timing_mode": "staged",
+        "pure_inference_benchmark": false
+      }
+    },
+    {
+      "id": "resnet152",
+      "name": "ResNet-152",
+      "task": "classification",
+      "result_schema": "classification/1",
+      "weight_formats": [
+        "onnx"
+      ],
+      "config": "configs/imagenet.json",
+      "parameter_schema": "schemas/params.json",
+      "capabilities": {
+        "timing_mode": "staged",
+        "pure_inference_benchmark": false
+      }
+    }
+  ]
+}

@@ -84,8 +84,8 @@ def main():
         schema_version="1",
         id="timm",
         name="timm 图像分类",
-        version="0.1.0",
-        sdk_version=">=0.1.1,<0.2",
+        version="0.1.1",
+        sdk_version=">=0.1.2,<0.2",
         entrypoint="adapter:Plugin",
         runtime_profiles=[
             dict(

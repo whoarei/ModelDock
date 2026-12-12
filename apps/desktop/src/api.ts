@@ -1,12 +1,117 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
-export async function api<T = any>(
-  command: string,
-  args: Record<string, unknown> = {},
-): Promise<T> {
+import type {
+  Model,
+  Node,
+  Params,
+  Task,
+  Snapshot,
+  Plugin,
+  DownloadState,
+} from "./types";
+type Target = { node_id: string };
+type ByTask = Target & { task_id: string };
+type ByPlugin = Target & { plugin_id: string };
+type DownloadId = Target & { id: string };
+export type StartRequest = Target & {
+  model_instance_id: string;
+  paths: string[];
+  source: string;
+  mode: string;
+  iterations: number;
+  warmup: number;
+  threads: number;
+  parameters: Params;
+  annotations_path?: string;
+};
+type StateResponse = Omit<Snapshot, "plugins"> & {
+  plugins: (Plugin | { id: string; digest: string; cached: true })[];
+};
+type Commands = {
+  state: [Target & { known_plugins?: Record<string, string> }, StateResponse];
+  start_task: [StartRequest & { task_id: string }, Task];
+  retry_task: [ByTask & { new_task_id: string }, Task];
+  task_detail: [
+    ByTask & {
+      limit: number;
+      offset?: number;
+      status?: string;
+      search?: string;
+    },
+    Task,
+  ];
+  cancel_task: [ByTask, Task];
+  preview: [
+    ByTask & { sample_id?: string; artifact_id?: string },
+    { url: string },
+  ];
+  create_model: [
+    ByPlugin & {
+      model_id: string;
+      name: string;
+      weight_path: string;
+      labels_path: string;
+      parameters: Params;
+      source: string;
+    },
+    Model,
+  ];
+  revalidate_model: [Target & { id: string }, Model];
+  delete_model: [Target & { id: string }, unknown];
+  install_plugin: [
+    ByPlugin & { profile_id: string; plugin_digest: string },
+    unknown,
+  ];
+  uninstall_plugin: [ByPlugin, unknown];
+  restore_builtin: [ByPlugin, unknown];
+  import_plugin: [{ path: string }, unknown];
+  export: [
+    ByTask & { format: string; destination: string },
+    { saved: boolean },
+  ];
+  stage_export: [ByTask & { format: string }, { token: string; size: number }];
+  export_chunk: [Target & { token: string; offset: number }, { data: string }];
+  close_export: [Target & { token: string }, unknown];
+  add_node: [
+    {
+      name: string;
+      host: string;
+      user: string;
+      port: number;
+      key_path: string;
+      work_root: string;
+    },
+    Node,
+  ];
+  scan_node: [{ id: string }, NonNullable<Node["scanned_keys"]>];
+  connect_node: [{ id: string }, Node];
+  trust_node: [{ id: string; fingerprints: string[] }, Node];
+  remove_node: [{ id: string }, unknown];
+  start_download: [
+    ByPlugin & {
+      model_id: string;
+      url: string;
+      filename: string;
+      sha256: string;
+      pretrained: boolean;
+    },
+    DownloadState,
+  ];
+  download_status: [DownloadId, DownloadState];
+  cancel_download: [DownloadId, DownloadState];
+  update_readiness: [Target, { ready: boolean; reason: string }];
+};
+export async function api<K extends keyof Commands>(
+  command: K,
+  args: Commands[K][0],
+): Promise<Commands[K][1]> {
   const response = isTauri()
-    ? await invoke<any>("api", { command, args })
+    ? await invoke<{
+        ok: boolean;
+        data: Commands[K][1];
+        error?: { message: string };
+      }>("api", { command, args })
     : await (
         await fetch("/api", {
           method: "POST",
@@ -99,15 +204,32 @@ export async function exportTask(
   nodeId: string,
   format: string,
 ) {
-  const value = await api("export", {
-    node_id: nodeId,
-    task_id: taskId,
-    format,
-  });
-  await saveBlob(
-    new Blob([value.content], {
-      type: format === "csv" ? "text/csv;charset=utf-8" : "application/json",
-    }),
-    value.filename,
-  );
+  const filename = "modeldock-" + taskId.slice(0, 8) + "." + format;
+  const request = { task_id: taskId, node_id: nodeId, format };
+  if (isTauri()) {
+    const destination = await save({ defaultPath: filename });
+    if (destination) await api("export", { ...request, destination });
+    return;
+  }
+  const staged = await api("stage_export", request);
+  const handle = { node_id: nodeId, token: staged.token };
+  try {
+    const chunks: BlobPart[] = [];
+    let offset = 0;
+    while (offset < staged.size) {
+      const { data } = await api("export_chunk", { ...handle, offset });
+      const chunk = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+      if (!chunk.length) throw new Error("导出文件不完整");
+      chunks.push(chunk);
+      offset += chunk.length;
+    }
+    await saveBlob(
+      new Blob(chunks, {
+        type: format === "csv" ? "text/csv;charset=utf-8" : "application/json",
+      }),
+      filename,
+    );
+  } finally {
+    await api("close_export", handle);
+  }
 }

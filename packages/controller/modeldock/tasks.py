@@ -1,5 +1,5 @@
-import csv
-import io
+import hashlib
+import sqlite3
 import json
 import os
 import signal
@@ -8,7 +8,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import store
+from . import store, results
+from .results import details as details, export as export
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 
@@ -51,7 +52,11 @@ def create_model(args):
         created_at=time.time(),
     )
     store.put("model", value["id"], value)
-    descriptor = store.root() / "staging" / (value["id"] + ".json")
+    return validate_model(value, plugin, installation)
+
+
+def validate_model(value, plugin, installation):
+    descriptor = store.root() / "staging" / (store.uid() + ".json")
     descriptor.parent.mkdir(parents=True, exist_ok=True)
     descriptor.write_text(
         json.dumps(
@@ -78,15 +83,62 @@ def create_model(args):
         )
         if result.returncode:
             raise ValueError((result.stderr or result.stdout or "模型加载失败")[-4000:])
-        value.update(state="ready", validation=json.loads(result.stdout))
+        value.update(
+            state="ready",
+            validation=json.loads(result.stdout),
+            validation_fingerprint=installation["fingerprint"],
+            plugin_digest=plugin["digest"],
+        )
+        value.pop("error", None)
     except Exception as exc:
         value.update(state="invalid", error=str(exc))
     finally:
         descriptor.unlink(missing_ok=True)
-    return store.put("model", value["id"], value)
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        current = db.execute(
+            "SELECT value FROM items WHERE kind='installation' AND id=?", (value["plugin_id"],)
+        ).fetchone()
+        active = json.loads(current[0]) if current else {}
+        if (
+            active.get("state") != "ready"
+            or active.get("fingerprint") != installation["fingerprint"]
+        ):
+            value.update(state="invalid", error="验证期间环境发生变化，请重新验证")
+        changed = db.execute(
+            "UPDATE items SET value=? WHERE kind='model' AND id=?",
+            (json.dumps(value, ensure_ascii=False), value["id"]),
+        )
+        if not changed.rowcount:
+            raise ValueError("验证期间模型实例已删除")
+    return value
 
 
-def start(args):
+def revalidate(ident):
+    instance = store.get("model", ident)
+    if not instance:
+        raise ValueError("模型实例不存在")
+    plugin = store.get("plugin", instance["plugin_id"])
+    installation = store.get("installation", instance["plugin_id"])
+    if (
+        not installation
+        or installation["state"] != "ready"
+        or installation["plugin_digest"] != plugin["digest"]
+    ):
+        raise ValueError("当前插件环境未就绪")
+    spec = next((m for m in plugin["manifest"]["models"] if m["id"] == instance["model_id"]), None)
+    if (
+        not spec
+        or spec["task"] != instance["task"]
+        or Path(instance["weight"]["path"]).suffix[1:].lower() not in spec["weight_formats"]
+    ):
+        raise ValueError("当前插件不再兼容此实例，请重新导入")
+    if store.digest(instance["weight"]["path"]) != instance["weight"]["sha256"]:
+        raise ValueError("权重文件发生变化，请重新导入")
+    return validate_model(instance, plugin, installation)
+
+
+def start(args, *, expected_inputs=None, ground_truth=None):
     instance = store.get("model", args["model_instance_id"])
     if not instance or instance["state"] != "ready":
         raise ValueError("请选择已通过加载验证的模型实例")
@@ -98,6 +150,11 @@ def start(args):
         or installation["plugin_digest"] != plugin["digest"]
     ):
         raise ValueError("当前插件环境未就绪")
+    if (
+        instance.get("validation_fingerprint") != installation["fingerprint"]
+        or instance.get("plugin_digest") != plugin["digest"]
+    ):
+        raise ValueError("模型验证已过期，请在模型管理中重新验证")
     files = []
     for value in args.get("paths", []):
         path = Path(value).resolve()
@@ -141,7 +198,15 @@ def start(args):
     model_configuration = json.loads(
         (Path(plugin["path"]) / supported["config"]).read_text(encoding="utf-8-sig")
     )
+    inputs = [dict(path=path, sha256=store.digest(path)) for path in files]
+    if expected_inputs is not None and inputs != expected_inputs:
+        raise ValueError("输入文件已变化，无法按原配置重测")
     config = dict(
+        node_id=os.environ.get("MODELDOCK_NODE_ID", "local"),
+        inputs=inputs,
+        input_manifest_digest=hashlib.sha256(
+            json.dumps(inputs, sort_keys=True).encode()
+        ).hexdigest(),
         instance=instance,
         plugin=plugin,
         installation=installation,
@@ -154,11 +219,16 @@ def start(args):
         parameters=args.get("parameters", {}),
         timeout_seconds=min(max(int(args.get("timeout_seconds", 3600)), 10), 86400),
     )
-    config_digest = (
-        __import__("hashlib")
-        .sha256(json.dumps(config, sort_keys=True, ensure_ascii=False).encode())
-        .hexdigest()
-    )
+    if args.get("annotations_path"):
+        ground_truth = results.annotations(args["annotations_path"], files, instance, mode)
+    if ground_truth:
+        config["ground_truth"] = ground_truth
+        config["annotations_sha256"] = hashlib.sha256(
+            json.dumps(ground_truth, sort_keys=True).encode()
+        ).hexdigest()
+    config_digest = hashlib.sha256(
+        json.dumps(config, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
     try:
         existing = store.job(ident)
     except ValueError:
@@ -186,7 +256,7 @@ def start(args):
     )
     try:
         store.new_job(value)
-    except __import__("sqlite3").IntegrityError:
+    except sqlite3.IntegrityError:
         existing = store.job(ident)
         if existing["config_digest"] != config_digest:
             raise ValueError("任务标识已关联其他配置")
@@ -194,20 +264,23 @@ def start(args):
     try:
         directory = store.root() / "jobs" / ident
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "task.json").write_text(
-            json.dumps(config, ensure_ascii=False), encoding="utf-8"
-        )
+        store.write_json(directory / "task.json", config)
         child = store.spawn_controller("supervise", ident)
         from .resources import process_birth
 
-        store.update_job(ident, supervisor_pid=child.pid, supervisor_birth=process_birth(child.pid))
+        store.update_job(
+            ident,
+            expected={"state": "QUEUED", "supervisor_pid": None},
+            supervisor_pid=child.pid,
+            supervisor_birth=process_birth(child.pid),
+        )
     except Exception as exc:
         store.update_job(ident, state="FAILED", error=str(exc))
         raise
     return value
 
 
-def retry(ident):
+def retry(ident, task_id=None):
     original = store.job(ident)
     if original["state"] not in store.TERMINAL:
         raise ValueError("任务尚未结束")
@@ -217,9 +290,8 @@ def retry(ident):
         raise ValueError("运行环境已变化，无法按原配置重测；请在工作台新建测试")
     if not store.get("model", original["model_id"]):
         raise ValueError("原模型实例已删除，请重新导入")
-    for item in config.get("inputs", []):
-        if not Path(item["path"]).is_file() or store.digest(item["path"]) != item["sha256"]:
-            raise ValueError("输入文件已变化，无法按原配置重测")
+    if not config.get("inputs"):
+        raise ValueError("原任务缺少输入快照，请新建测试")
     return start(
         dict(
             model_instance_id=original["model_id"],
@@ -231,7 +303,10 @@ def retry(ident):
             parameters=config["parameters"],
             timeout_seconds=config["timeout_seconds"],
             retry_of=ident,
-        )
+            task_id=task_id,
+        ),
+        expected_inputs=config["inputs"],
+        ground_truth=config.get("ground_truth"),
     )
 
 
@@ -239,44 +314,47 @@ def cancel(ident):
     value = store.job(ident)
     if value["state"] in store.TERMINAL:
         return value
-    (store.root() / "jobs" / ident / "cancel").touch()
-    if value["state"] == "QUEUED":
-        return store.update_job(ident, state="CANCELLED", finished_at=time.time())
+    directory = store.root() / "jobs" / ident
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "cancel").touch()
     return store.update_job(ident, state="CANCEL_REQUESTED")
 
 
 def supervise(ident):
+    from .recovery import reconcile
+    from .resources import process_birth
+
     directory = store.root() / "jobs" / ident
+    store.update_job(ident, supervisor_pid=os.getpid(), supervisor_birth=process_birth(os.getpid()))
+    delay = 0.1
+    next_check = 0
     while not store.claim(ident):
         if store.job(ident)["state"] in store.TERMINAL:
             return
-        time.sleep(0.25)
+        if time.monotonic() >= next_check:
+            reconcile()
+            next_check = time.monotonic() + 3
+        time.sleep(delay)
+        delay = min(delay * 1.5, 1.5)
     process = None
     try:
         config = json.loads((directory / "task.json").read_text(encoding="utf-8"))
         if (directory / "cancel").exists():
             store.update_job(ident, state="CANCELLED", finished_at=time.time())
             return
-        for path in config["paths"]:
-            if not Path(path).is_file():
-                raise ValueError("输入文件已丢失：" + path)
-        config["inputs"] = [dict(path=p, sha256=store.digest(p)) for p in config["paths"]]
-        config["input_manifest_digest"] = (
-            __import__("hashlib")
-            .sha256(json.dumps(config["inputs"], sort_keys=True).encode())
-            .hexdigest()
-        )
-        (directory / "task.json").write_text(
-            json.dumps(config, ensure_ascii=False), encoding="utf-8"
-        )
+        for item in config["inputs"]:
+            if (directory / "cancel").exists():
+                store.update_job(ident, state="CANCELLED", finished_at=time.time())
+                return
+            if store.digest(item["path"]) != item["sha256"]:
+                raise ValueError("输入文件已变化，任务已停止")
         env = store.child_environment()
         with (directory / "worker.log").open("wb") as output:
             process = subprocess.Popen(
                 [
                     config["installation"]["python"],
                     "-m",
-                    "modeldock_worker",
-                    "--task",
+                    "modeldock.worker_host",
                     ident,
                 ],
                 env=env,
@@ -288,15 +366,16 @@ def supervise(ident):
                 if sys.platform == "win32"
                 else 0,
             )
-            from .resources import process_birth
+            from .channel import WorkerChannel
 
             store.update_job(ident, worker_pid=process.pid, worker_birth=process_birth(process.pid))
+            channel = WorkerChannel(ident, directory)
             start_time = time.monotonic()
             cancel_time = None
             resource_samples = []
             last_sample = 0
             while process.poll() is None:
-                (directory / "heartbeat").touch()
+                channel.drain()
                 if (directory / "cancel").exists():
                     cancel_time = cancel_time or time.monotonic()
                 if time.monotonic() - start_time > config["timeout_seconds"]:
@@ -305,10 +384,10 @@ def supervise(ident):
                     terminate(process)
                     store.update_job(ident, state="CANCELLED", finished_at=time.time())
                     return
-                if time.monotonic() - last_sample >= 0.5:
+                if channel.pid and time.monotonic() - last_sample >= 0.5:
                     from .resources import rss_mb
 
-                    rss = rss_mb(process.pid)
+                    rss = rss_mb(channel.pid)
                     if rss is not None:
                         resource_samples.append(
                             dict(elapsed=time.monotonic() - start_time, rss_mb=rss)
@@ -318,6 +397,9 @@ def supervise(ident):
                         store.update_job(ident, resources=resource_samples)
                     last_sample = time.monotonic()
                 time.sleep(0.2)
+        channel.drain()
+        if process.returncode == 0 and (directory / "outcome.json").is_file():
+            channel.finish()
         if store.job(ident)["state"] not in store.TERMINAL:
             store.update_job(
                 ident,
@@ -346,63 +428,3 @@ def terminate(process):
         except ProcessLookupError:
             pass
     process.wait(timeout=15)
-
-
-def details(ident):
-    value = store.job(ident)
-    directory = store.root() / "jobs" / ident
-    records = []
-    file = directory / "results.jsonl"
-    if file.exists():
-        for index, line in enumerate(file.read_text(encoding="utf-8").splitlines()):
-            if index >= 10000:
-                break
-            try:
-                records.append(json.loads(line))
-            except ValueError:
-                pass
-    value["results"] = records
-    logfile = directory / "worker.log"
-    if logfile.exists():
-        with logfile.open("rb") as f:
-            f.seek(max(0, logfile.stat().st_size - 12000))
-            value["logs"] = f.read().decode("utf-8", errors="replace")
-    if (directory / "report.json").exists():
-        value["report"] = json.loads((directory / "report.json").read_text(encoding="utf-8"))
-    return value
-
-
-def export(ident, format):
-    value = details(ident)
-    if format == "json":
-        content = json.dumps(value, ensure_ascii=False, indent=2)
-    elif format == "csv":
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(
-            [
-                "sample_id",
-                "filename",
-                "status",
-                "sample_total_ms",
-                "inference_ms",
-                "predictions",
-                "error",
-            ]
-        )
-        for row in value["results"]:
-            writer.writerow(
-                [
-                    row["sample_id"],
-                    row.get("filename"),
-                    row["status"],
-                    row.get("timings_ms", {}).get("sample_total_ms"),
-                    row.get("timings_ms", {}).get("inference_ms"),
-                    json.dumps(row.get("prediction"), ensure_ascii=False),
-                    row.get("error", {}).get("message", "") if row.get("error") else "",
-                ]
-            )
-        content = "\ufeff" + output.getvalue()
-    else:
-        raise ValueError("仅支持 JSON / CSV")
-    return dict(filename="modeldock-" + ident[:8] + "." + format, content=content)

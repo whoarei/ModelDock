@@ -28,3 +28,6 @@ Thumbs.db
 *.tsbuildinfo
 fixtures/generated/
 apps/desktop/src-tauri/resources/runtime/
+
+# Generated Tauri permission schemas
+apps/desktop/src-tauri/gen/schemas/

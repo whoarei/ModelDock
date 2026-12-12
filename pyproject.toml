@@ -3,7 +3,7 @@ name = "modeldock-controller"
 version = "0.3.0"
 description = "ModelDock local and SSH node controller"
 requires-python = ">=3.11,<3.14"
-dependencies = ["modeldock-sdk"]
+dependencies = ["modeldock-sdk>=0.1.2,<0.2"]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

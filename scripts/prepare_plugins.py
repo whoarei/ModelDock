@@ -34,30 +34,22 @@ def main():
         "version"
     ]
     source = ROOT / f"dist/modeldock_sdk-{version}-py3-none-any.whl"
-    for name in ("efficientnet", "yolo", "timm"):
-        plugin = ROOT / "plugins" / name
-        project = tomllib.loads((plugin / "runtime/cpu/pyproject.toml").read_text())
-        pinned = project["tool"]["uv"]["sources"]["modeldock-sdk"]["path"]
-        if Path(pinned).name != source.name:
-            print(f"Preserving {name}'s existing SDK pin: {Path(pinned).name}")
-            continue
-        (plugin / "vendor").mkdir(exist_ok=True)
-        shutil.copyfile(source, plugin / "vendor" / source.name)
-        if args.lock:
-            subprocess.run(
-                [
-                    "uv",
-                    "lock",
-                    "--project",
-                    str(plugin / "runtime/cpu"),
-                    "--refresh-package",
-                    "modeldock-sdk",
-                    "--upgrade-package",
-                    "modeldock-sdk",
-                ],
-                cwd=ROOT,
-                check=True,
-            )
+    for plugin in sorted((ROOT / "plugins").iterdir()):
+        for project_path in sorted(plugin.glob("runtime/*/pyproject.toml")):
+            project = tomllib.loads(project_path.read_text())
+            pinned = project["tool"]["uv"]["sources"]["modeldock-sdk"]["path"]
+            if Path(pinned).name != source.name:
+                print(f"Preserving {plugin.name}'s existing SDK pin: {Path(pinned).name}")
+                continue
+            target = plugin / "vendor"
+            target.mkdir(exist_ok=True)
+            shutil.copyfile(source, target / source.name)
+            if args.lock:
+                subprocess.run(
+                    ["uv", "lock", "--project", str(project_path.parent),
+                     "--refresh-package", "modeldock-sdk", "--upgrade-package", "modeldock-sdk"],
+                    cwd=ROOT, check=True,
+                )
 
 
 if __name__ == "__main__":

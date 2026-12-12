@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { writeFileSync } from "node:fs";
 const root = path.resolve(import.meta.dirname, "../../..");
 const fixtures = path.join(root, "test-results/browser-fixtures");
 
@@ -145,6 +146,15 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
   ).setFiles(
     ["red.png", "blue.png", "broken.jpg"].map((n) => path.join(fixtures, n)),
   );
+  const annotations = path.join(fixtures, "truth.csv");
+  writeFileSync(
+    annotations,
+    "filename,class_id\nred.png,0\nblue.png,1\nbroken.jpg,0\n",
+  );
+  const csvChooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "选择本机标注 CSV" }).click();
+  await (await csvChooser).setFiles(annotations);
+  await expect(page.getByRole("button", { name: "truth.csv" })).toBeVisible();
   await page.getByRole("button", { name: "开始测试", exact: true }).click();
   await expect(page.getByText("部分失败", { exact: true })).toBeVisible();
   await expect(page.locator(".samples-scroll tbody tr")).toHaveCount(3);
@@ -169,6 +179,7 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
   expect((await csv).suggestedFilename()).toMatch(/\.csv$/);
   await page.getByRole("button", { name: "性能分析", exact: true }).click();
   await expect(page.getByText("耗时分布", { exact: true })).toBeVisible();
+  await expect(page.getByText(/已评估 2 \/ 3/)).toBeVisible();
   await expect(page.locator(".two-charts .chart")).toHaveCount(2);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({
@@ -231,4 +242,122 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     page.getByText("检测到测试条件不同，请结合配置差异解读结果。"),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("remote inputs reset on node changes, terminal pages stop polling", async ({
+  page,
+}) => {
+  const calls: number[] = [];
+  await page.route("**/api", async (route) => {
+    const { command, args } = route.request().postDataJSON();
+    const task = {
+      id: "1".repeat(32),
+      model_name: "Done",
+      created_at: 100,
+      state: "SUCCEEDED",
+      completed: 51,
+      total: 51,
+      failed: 0,
+    };
+    const nodes = [
+      { id: "local", kind: "local", name: "本机" },
+      { id: "ssh", kind: "ssh", name: "测试机" },
+    ];
+    if (command === "state")
+      return route.fulfill({
+        json: {
+          ok: true,
+          data: {
+            node: { id: args.node_id, platform: "windows-x86_64" },
+            nodes,
+            plugins: [],
+            installations: [],
+            models: [],
+            tasks: [task],
+          },
+        },
+      });
+    if (command === "task_detail") {
+      calls.push(args.offset);
+      return route.fulfill({
+        json: { ok: true, data: { ...task, matched: 51, results: [] } },
+      });
+    }
+    return route.abort();
+  });
+  await page.goto("/");
+  const node = page.getByRole("combobox", { name: "运行节点", exact: true });
+  await node.selectOption("ssh");
+  await page.getByLabel("输入来源").selectOption("remote");
+  await expect(page.getByPlaceholder("/data/images")).toBeVisible();
+  await node.selectOption("local");
+  await expect(page.locator(".upload-zone")).toBeVisible();
+  await page.getByRole("button", { name: "测试记录", exact: true }).click();
+  await page.getByRole("button", { name: "查看", exact: true }).click();
+  await page.getByRole("button", { name: "下一页" }).click();
+  await expect.poll(() => calls.length).toBe(2);
+  await page.waitForTimeout(1450);
+  expect(calls).toEqual([0, 50]);
+});
+
+test("ambiguous SSH retries query the original task ID before resubmitting", async ({
+  page,
+}) => {
+  const ids: string[] = [];
+  const task = {
+    id: "b".repeat(32),
+    model_name: "Source",
+    created_at: 100,
+    state: "SUCCEEDED",
+    completed: 1,
+    total: 1,
+    failed: 0,
+  };
+  await page.route("**/api", async (route) => {
+    const { command, args } = route.request().postDataJSON();
+    if (command === "state") {
+      return route.fulfill({
+        json: {
+          ok: true,
+          data: {
+            node: { id: args.node_id, platform: "linux-x86_64" },
+            nodes: [
+              { id: "local", kind: "local", name: "本机" },
+              { id: "ssh", kind: "ssh", name: "测试机" },
+            ],
+            plugins: [],
+            installations: [],
+            models: [],
+            tasks: [task],
+          },
+        },
+      });
+    }
+    if (command === "retry_task") {
+      ids.push(args.new_task_id);
+      return route.abort();
+    }
+    if (command === "task_detail" && args.task_id === ids[0]) {
+      return route.fulfill({
+        json: {
+          ok: true,
+          data: { ...task, id: ids[0], results: [], matched: 0 },
+        },
+      });
+    }
+    return route.abort();
+  });
+  await page.goto("/");
+  await page
+    .getByRole("combobox", { name: "运行节点", exact: true })
+    .selectOption("ssh");
+  await page.getByRole("button", { name: "测试记录", exact: true }).click();
+  const retry = page.locator(".retry-button");
+  await retry.click();
+  await expect.poll(() => ids.length).toBe(1);
+  await retry.click();
+  await expect(page.getByText("已完成", { exact: true })).toBeVisible();
+  await expect(page.locator(".workbench-results")).toBeVisible();
+  expect(ids).toHaveLength(1);
+  expect(ids[0]).toMatch(/^[a-f0-9]{32}$/);
 });

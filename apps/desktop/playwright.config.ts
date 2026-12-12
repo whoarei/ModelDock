@@ -23,7 +23,9 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120000,
       env: {
-        MODELDOCK_DATA_DIR: path.join(root, "test-results/browser-runtime"),
+        MODELDOCK_DATA_DIR:
+          process.env.MODELDOCK_BROWSER_RUNTIME ||
+          path.join(root, "test-results/browser-runtime"),
       },
     },
     {

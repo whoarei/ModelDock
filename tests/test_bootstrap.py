@@ -30,7 +30,7 @@ def test_parallel_first_requests_initialize_one_complete_plugin_release(tmp_path
         for child in children:
             output, error = child.communicate(timeout=60)
             assert child.returncode == 0, error.decode(errors="replace")
-            assert set(json.loads(output)) == {"efficientnet", "timm", "yolo"}
+            assert set(json.loads(output)) == {"efficientnet", "timm", "yolo", "resnet"}
         for plugin in store.all_items("plugin"):
             release = Path(plugin["path"])
             assert list(release.rglob("manifest.json")) == [release / "manifest.json"]

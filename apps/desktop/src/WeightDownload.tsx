@@ -2,24 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download, Loader2, Square } from "lucide-react";
 import { api } from "./api";
 
-interface DownloadState {
-  id: string;
-  state:
-    | "queued"
-    | "downloading"
-    | "cancelling"
-    | "succeeded"
-    | "failed"
-    | "cancelled";
-  received: number;
-  total: number | null;
-  filename: string;
-  path?: string;
-  sha256?: string;
-  verified?: boolean;
-  error?: string;
-  labels_path?: string;
-}
+import type { DownloadState } from "./types";
 const terminal = new Set(["succeeded", "failed", "cancelled"]);
 const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1) + " MB";
 
@@ -84,7 +67,7 @@ export default function WeightDownload({
       if (pending.current) return;
       pending.current = true;
       try {
-        const value = await api<DownloadState>("download_status", {
+        const value = await api("download_status", {
           node_id: nodeId,
           id: download!.id,
         });
@@ -120,7 +103,7 @@ export default function WeightDownload({
     onFile("");
     onBusy("下载权重");
     try {
-      const value = await api<DownloadState>("start_download", {
+      const value = await api("start_download", {
         node_id: nodeId,
         plugin_id: pluginId,
         model_id: modelId,
@@ -148,7 +131,7 @@ export default function WeightDownload({
     if (!download) return;
     onBusy("取消权重下载");
     try {
-      const value = await api<DownloadState>("cancel_download", {
+      const value = await api("cancel_download", {
         node_id: nodeId,
         id: download.id,
       });

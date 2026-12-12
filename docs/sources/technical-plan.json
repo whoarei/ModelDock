@@ -3,11 +3,11 @@
   "project": "ModelDock · 模型坞",
   "subtitle": "Tauri / Python 插件 / uv / SSH 执行",
   "documentId": "modeldock-technical-plan",
-  "updated": "2026-11-14",
-  "version": "0.7",
+  "updated": "2026-12-12",
+  "version": "0.8",
   "eyebrow": "系统设计 / 接口草案 / 待实现与验证",
   "introHtml": "<p class=\"lead\">以节点为执行边界，以插件为部署和环境维护单元。统一 Python 接入协议，将本机和 SSH 执行封装在同一任务模型下。</p><div class=\"callout\"><strong>本文同时标明整体设计和 0.1.0 的实现选择。</strong>Rust 提供桌面系统能力和受控进程桥，本机与远端共享 Python 控制器。插件字段与 API 以独立的 <a href=\"python-plugin-protocol.html\">Python 插件协议</a> 为准，产品范围见 <a href=\"product-plan.html\">产品方案</a>。</div>",
-  "footer": "ModelDock · 技术方案草案 · 2026-11-14",
+  "footer": "ModelDock · 技术方案草案 · 2026-12-12",
   "sections": [
     {
       "id": "decisions",
@@ -15,8 +15,13 @@
       "html": "<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">决策</th><th scope=\"col\">采用方案</th><th scope=\"col\">原因与边界</th></tr></thead><tbody><tr><td>桌面外壳</td><td>Tauri 2 + Rust；React + TypeScript + Vite。</td><td>前端负责交互与可视化，Rust 负责系统能力、调度和数据管理。</td></tr><tr><td>模型接入</td><td>版本化 Python SDK + 插件清单。</td><td>模型代码复用 Python 生态；新增已有任务类型的模型无需修改 Rust 调度代码。</td></tr><tr><td>环境归属</td><td>每节点、每插件一个启用环境，由 uv 准备。</td><td>环境属于插件节点安装；运行方案切换和升级可短暂保留候选/回滚目录。</td></tr><tr><td>推理进程</td><td>每个执行任务启动插件工作进程，批量任务内复用已加载模型。</td><td>隔离任务崩溃、支持强制停止；环境不随任务重复创建。</td></tr><tr><td>远程访问</td><td>SSH 控制与事件通道，SFTP 分发文件。</td><td>复用 SSH 认证与加密；远端运行器不需要对外开放业务端口。</td></tr><tr><td>持久化</td><td>本机 SQLite + 文件产物；远端控制器用标准库 SQLite 保存任务。</td><td>状态可恢复，连接断开后按任务编号查询；大文件不写入数据库。</td></tr><tr><td>首批运行后端</td><td>ONNX Runtime CPU；GPU 通过已验证的插件运行方案提供。</td><td>不在统一环境中混装互斥运行包，避免硬件后端选择隐含在全局环境里。</td></tr></tbody></table></div>\n<p>首个完整版本按 M0/M1/M2/M3 分阶段交付，包括 Windows 本机执行和 SSH Linux 执行。首版每节点最多运行一个测试任务，避免平台内任务争用资源影响测试；外部进程负载仍需记录。</p>"
     },
     {
+      "id": "runtime-0-1-2",
+      "title": "当前实现 · 任务与数据一致性",
+      "html": "<p>控制器在任务提交时记录输入清单及摘要，执行前及完成后检查内容，重测复用原清单。Worker 使用 worker/1 追加进度事件、上报解释器 PID 并逐项追加 JSONL。监督进程处理采样和状态转换，在终态前保存索引与报告。日志不在收尾阶段截断。无主的启动操作在宽限期后由节点恢复，过期操作不得覆盖新任务或安装。</p><p>桌面端按插件摘要复用目录，任务详情每页 50 行，终态停止定时查询。按需传递计时序列。控制器以流式方式写本机报告，SSH 报告分块传输、核对摘要后发布。Windows ONNX 插件可切换 DirectML，升级环境后必须重新验证。自动签名和本地签名均在升级检查通过后发布。</p>"
+    },
+    {
       "id": "implementation-0-1-0",
-      "title": "0.1.0 当前实现范围",
+      "title": "0.1.0 首版范围",
       "html": "<div class=\"table-wrap\"><table><thead><tr><th>能力</th><th>0.1.0 实现与边界</th></tr></thead><tbody><tr><td>桌面桥</td><td>Tauri 命令经受控 Python 进程传入 {command,args}，返回 {ok,data} 或 {ok,error}；正式应用不启动 HTTP 服务。</td></tr><tr><td>控制器</td><td>packages/controller 共享本机与 SSH 的 SQLite、插件、环境和任务逻辑；Rust 负责启动、超时、用户数据目录及导出写入。</td></tr><tr><td>远程执行</td><td>OpenSSH 命令请求/响应与 SFTP；核对指纹后部署标准库控制器，任务监督进程脱离 SSH 会话。首版通过轮询获取进度，尚无持续事件订阅接口。</td></tr><tr><td>SDK / Worker</td><td>均包含在 modeldock-sdk 0.1.0 wheel 中，随插件锁定；每个任务启动插件环境中的 Worker。</td></tr><tr><td>计时</td><td>管线模式；处理窗口包含预测、校验与结果记录开销，排除加载、预热、预览生成和网络。分段由 StagedPlugin 统一测量。</td></tr><tr><td>验证</td><td>后端覆盖真实 SSH/SFTP、中断恢复、取消、重测及中文/空格路径；浏览器和 Windows 原生验证分别运行，状态以 CI 为准。</td></tr></tbody></table></div>"
     },
     {
@@ -67,7 +72,7 @@
     {
       "id": "benchmark",
       "title": "性能测试边界与可复现性",
-      "html": "<h3>计时边界</h3>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">字段</th><th scope=\"col\">定义</th></tr></thead><tbody><tr><td>decode_ms</td><td>节点本地读取与解码输入，不含网络上传；记录是否预加载。</td></tr><tr><td>preprocess_ms</td><td>图像缩放、裁剪、颜色/布局和归一化转换。</td></tr><tr><td>inference_ms</td><td>推理调用及必要的设备同步，具体是否包含设备拷贝在后端描述中注明。</td></tr><tr><td>postprocess_ms</td><td>输出解析、分类排序、NMS、坐标还原等。</td></tr><tr><td>sample_total_ms</td><td>从本地读取开始到得到统一预测结果；不含 UI 绘制、输出图片写盘和网络。</td></tr><tr><td>processing_wall_ms</td><td>正式处理循环的墙钟时间；不含模型加载、预热和传输。</td></tr><tr><td>artifact_write_ms / transfer_ms</td><td>结果产物落盘、上传及下载分开计时。</td></tr><tr><td>node_task_wall_ms / client_wall_ms</td><td>节点任务从准备到终态；客户端从提交到所需结果取回，分别记录。</td></tr></tbody></table></div>\n<p>正式测量默认预热 10 次、执行 100 次、batch=1、并发=1。模型加载单独计时。采用节点上的单调高精度时钟；GPU 按后端需要在测量边界同步，不能用主机与客户端时钟相减计算推理时长。</p>\n<p>平均值、P50、P95 基于正式成功样本的明确计时字段，报告统计数 N 与失败数；百分位采用线性插值并记录算法。吞吐量为 <code>成功样本数 / processing_wall_seconds</code>，失败处理消耗的时间仍在窗口中。取消或部分失败须保留相应标记。</p>\n<p>提供两种明确模式：管线模式包含读取/解码；纯推理模式使用预先准备的张量，只支持具有分阶段能力的插件。不能将两种模式的数据混为同一性能结果。</p>\n<h3>报告快照</h3>\n<ul><li>模型/标签/输入清单摘要，插件与 SDK 版本，实际完整参数和配置修订。</li><li>系统、CPU、GPU/驱动、后端/Provider、Python 与关键依赖版本、环境指纹。</li><li>输入形状、批大小、线程、精度、预热与执行次数、输入缓存策略、计时能力和同步方式。</li><li>内存采样周期及采样峰值；GPU 采样支持时标明范围，避免把采样峰值表述为精确瞬时峰值。</li></ul>\n<p>后续精度评估独立于性能模式。分类需要明确标签和 Top-K 口径；检测采用选定 COCO 评估实现与类别映射。无标注、类别不匹配、样本失败等条件必须显式处理，不静默产生看似完整的精度指标。</p>"
+      "html": "<h3>计时边界</h3>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">字段</th><th scope=\"col\">定义</th></tr></thead><tbody><tr><td>decode_ms</td><td>节点本地读取与解码输入，不含网络上传；记录是否预加载。</td></tr><tr><td>preprocess_ms</td><td>图像缩放、裁剪、颜色/布局和归一化转换。</td></tr><tr><td>inference_ms</td><td>推理调用及必要的设备同步，具体是否包含设备拷贝在后端描述中注明。</td></tr><tr><td>postprocess_ms</td><td>输出解析、分类排序、NMS、坐标还原等。</td></tr><tr><td>sample_total_ms</td><td>从本地读取开始到得到统一预测结果；不含 UI 绘制、输出图片写盘和网络。</td></tr><tr><td>processing_wall_ms</td><td>正式处理循环的墙钟时间；不含模型加载、预热和传输。</td></tr><tr><td>artifact_write_ms / transfer_ms</td><td>结果产物落盘、上传及下载分开计时。</td></tr><tr><td>node_task_wall_ms / client_wall_ms</td><td>节点任务从准备到终态；客户端从提交到所需结果取回，分别记录。</td></tr></tbody></table></div>\n<p>正式测量默认预热 10 次、执行 100 次、batch=1、并发=1。模型加载单独计时。采用节点上的单调高精度时钟；GPU 按后端需要在测量边界同步，不能用主机与客户端时钟相减计算推理时长。</p>\n<p>平均值、P50、P95 基于正式成功样本的明确计时字段，报告统计数 N 与失败数；百分位采用线性插值并记录算法。吞吐量为 <code>成功样本数 / processing_wall_seconds</code>，失败处理消耗的时间仍在窗口中。取消或部分失败须保留相应标记。</p>\n<p>提供两种明确模式：管线模式包含读取/解码；纯推理模式使用预先准备的张量，只支持具有分阶段能力的插件。不能将两种模式的数据混为同一性能结果。</p>\n<h3>报告快照</h3>\n<ul><li>模型/标签/输入清单摘要，插件与 SDK 版本，实际完整参数和配置修订。</li><li>系统、CPU、GPU/驱动、后端/Provider、Python 与关键依赖版本、环境指纹。</li><li>输入形状、批大小、线程、精度、预热与执行次数、输入缓存策略、计时能力和同步方式。</li><li>内存采样周期及采样峰值；GPU 采样支持时标明范围，避免把采样峰值表述为精确瞬时峰值。</li></ul>\n<p>精度评估独立于性能模式。分类需要明确标签和 Top-K 口径；检测采用选定 COCO 评估实现与类别映射。无标注、类别不匹配、样本失败等条件必须显式处理，不静默产生看似完整的精度指标。</p>"
     },
     {
       "id": "safety-compatibility",
@@ -102,7 +107,7 @@
     {
       "id": "timm-runtime",
       "title": "timm 插件与目录生成",
-      "html": "<p>运行环境锁定 timm 1.0.31、PyTorch 2.10.0 CPU、torchvision 0.25.0 和 safetensors。CPU wheel 使用显式 PyTorch 官方索引，依赖由 uv.lock 固定；timm 使用 SDK 0.1.1，原有插件保留 0.1.0 环境，ONNX 插件保持独立。</p><p>scripts/prepare_timm.py 在锁定环境中生成 209 个模型声明及配置，稳定标识由完整 timm 名称摘要构造。范围为常见家族、三通道、ImageNet-1k 分类，保存型号、输入与预处理、下载候选和许可。应用启动不隐式升级目录。</p><p>extensions.modeldock.family 用于筛选，extensions.modeldock.pretrained 提供候选文件、类别文件和许可。当前节点的下载进程优先 safetensors，HTTP 404 时尝试 PyTorch 文件；复用进度、取消、校验与缓存。模型加载阶段不联网。</p><p>适配器继承 StagedPlugin，以 weights_only=True 或 safetensors 严格加载张量权重，验证类别数和 [1,C] 输出，按 timm 配置创建预处理，输出稳定排序的 softmax Top-K。CPU、batch=1、inference_mode；可选 describe(context) 向 Worker 报告 PyTorchCPU 和真实输入约定，阶段计时及结果验证沿用 SDK。</p><p>测试以合成参数运行 MobileNet、EfficientNet、ViT 验证结构和协议，另以官方 MobileNet 下载验证预训练路径；SSH 检查部署、上传和分类，Windows 原生验收覆盖下载、导入、推理与导出。</p>"
+      "html": "<p>运行环境锁定 timm 1.0.31、PyTorch 2.10.0 CPU、torchvision 0.25.0 和 safetensors。CPU wheel 使用显式 PyTorch 官方索引，依赖由 uv.lock 固定；当前内置插件锁定 SDK 0.1.2，旧环境保留兼容路径，ONNX 插件保持独立。</p><p>scripts/prepare_timm.py 在锁定环境中生成 209 个模型声明及配置，稳定标识由完整 timm 名称摘要构造。范围为常见家族、三通道、ImageNet-1k 分类，保存型号、输入与预处理、下载候选和许可。应用启动不隐式升级目录。</p><p>extensions.modeldock.family 用于筛选，extensions.modeldock.pretrained 提供候选文件、类别文件和许可。当前节点的下载进程优先 safetensors，HTTP 404 时尝试 PyTorch 文件；复用进度、取消、校验与缓存。模型加载阶段不联网。</p><p>适配器继承 StagedPlugin，以 weights_only=True 或 safetensors 严格加载张量权重，验证类别数和 [1,C] 输出，按 timm 配置创建预处理，输出稳定排序的 softmax Top-K。CPU、batch=1、inference_mode；可选 describe(context) 向 Worker 报告 PyTorchCPU 和真实输入约定，阶段计时及结果验证沿用 SDK。</p><p>测试以合成参数运行 MobileNet、EfficientNet、ViT 验证结构和协议，另以官方 MobileNet 下载验证预训练路径；SSH 检查部署、上传和分类，Windows 原生验收覆盖下载、导入、推理与导出。</p>"
     }
   ]
 }

@@ -2,9 +2,17 @@
 
 本文保留使用约定、开发、验证、发布和文档维护说明。下列命令默认从仓库根目录执行，另有说明的除外。
 
-首版参考插件仅使用 **CPU、batch=1、NCHW float32 输入**。GPU、视频、标注精度评估和纯推理张量基准尚未开放。分类概率和检测置信度均不代表准确率。
+当前参考插件使用 batch=1 和 NCHW float32 输入。Windows 的 ONNX 插件支持 CPU 和 DirectML，Linux 与 timm 使用 CPU。视频、检测 mAP 和纯推理张量基准尚未开放。分类概率和检测置信度均不代表准确率。
 
 参考分类插件采用 RGB、中心裁剪、ImageNet 均值/方差，B0 为 224×224，B1 为 240×240，输出为 logits。YOLO 参考插件只支持 640×640、`[1, 4+C, N]`、xywh、类别概率、无内置 NMS 的检测导出；不支持直接导入任意 YOLO 版本、NHWC、分割或姿态导出。不同预处理约定请创建自己的插件。
+
+## 运行方案、升级与评估
+
+ResNet 分类支持 18、34、50、101、152 的 ONNX 导出，具体输入输出见 [插件说明](../plugins/resnet/README.md)。在插件管理选择 onnx-directml 使用默认 DirectML 设备，加载时要求 DmlExecutionProvider 并关闭算子 CPU 回退。执行策略遵循 [ONNX Runtime DirectML 文档](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)。环境准备成功仅代表依赖已就绪，模型兼容性由加载与实际运行验证。在具有 DirectML 适配器的 Windows 上设置环境变量 MODELDOCK_TEST_DIRECTML=1 运行硬件测试。
+
+已安装 0.3.0 的用户可在插件管理更新内置插件、准备环境并重新验证模型。旧模型和历史任务保留。SSH 节点先重新检查并部署控制器。旧版 SDK 的校验和模型适配器继续在原环境运行，控制器为 0.1.0 和 0.1.1 提供兼容的任务执行循环。
+
+批量分类可在工作台选择本机 UTF-8 CSV 作为标注。首行为 filename,class_id，其余每行一个基名和从零开始的类别编号。要求模型有类别文件，输入基名唯一，标注无重复、无遗漏和额外行。提交时固定映射，重测沿用该映射。命中率只计算成功样本，报告给出排除数及映射摘要。标注文件与图像名称需要匹配，使用 SSH 时 CSV 会上传至执行节点。
 
 ## 应用在线更新
 
@@ -22,7 +30,7 @@ URL 权重下载从 0.3.0 起提供。
 
 ## timm 图像分类
 
-在插件管理准备“timm 图像分类”的 torch-cpu 环境，再导入模型。timm 使用 SDK 0.1.1 的可选 describe/1 元数据接口；目录固定于 timm 1.0.31，包含 209 个常见 ImageNet-1k 配置，可搜索模型名并按家族筛选。选择“官方预训练权重”下载后自动填入 ImageNet 类别；也可导入匹配架构的 safetensors 或 PT/PTH/BIN 张量权重，填写训练时的类别数与类别文件。加载严格检查权重键、形状与类别数。
+在插件管理准备“timm 图像分类”的 torch-cpu 环境，再导入模型。timm 使用 SDK 0.1.2 的可选 describe/1 元数据接口；目录固定于 timm 1.0.31，包含 209 个常见 ImageNet-1k 配置，可搜索模型名并按家族筛选。选择“官方预训练权重”下载后自动填入 ImageNet 类别；也可导入匹配架构的 safetensors 或 PT/PTH/BIN 张量权重，填写训练时的类别数与类别文件。加载严格检查权重键、形状与类别数。
 
 本版仅 CPU、batch=1，自动采用所选配置的输入尺寸、裁剪和归一化参数；训练时更改预处理的权重需提供匹配插件配置。安装包不捆绑预训练权重，下载前显示权重许可。目录配置逐次执行加载检查，目录数量不代表逐项业务精度与性能验收。详见 [插件说明](../plugins/timm/README.md)。
 
@@ -82,9 +90,9 @@ npm run build --prefix apps/desktop
 
 ## 发布维护
 
-应用版本由桌面 package.json、Tauri 配置、Cargo.toml 与控制器版本共同维护；SDK（当前 0.1.1）和参考插件采用各自的兼容版本，不随应用版本一起升级。
+应用版本由桌面 package.json、Tauri 配置、Cargo.toml 与控制器版本共同维护；SDK（当前 0.1.2）和参考插件采用各自的兼容版本，不随应用版本一起升级。
 
-推送 `v<应用版本>` 标签会先运行完整验证并构建 NSIS 包。配置仓库 Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后，构建器可签名并发布稳定版。没有签名 Secret 时仅生成草稿 Release，不能将未签名包发布为在线更新。
+推送 `v<应用版本>` 标签会先运行完整验证并构建 NSIS 包。配置仓库 Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后，构建器创建签名草稿，升级验证通过后才会发布稳定版。没有签名 Secret 时仅生成草稿 Release，不能将未签名包发布为在线更新。
 
 本地签名发布时，下载草稿安装包到 `<release-dir>`，使用首次发布的同一私钥：
 
@@ -105,6 +113,7 @@ packages/controller/          stdlib 控制器、SQLite、uv、SSH、任务监�
 packages/python-sdk/          插件接口、校验、计时、ONNX 适配及 Worker
 plugins/efficientnet/          分类参考插件、SDK wheel 与锁文件
 plugins/yolo/                  检测参考插件、SDK wheel 与锁文件
+plugins/resnet/                ONNX ResNet 分类与 DirectML 运行方案
 plugins/timm/                  PyTorch CPU 分类、预训练目录与锁文件
 scripts/                      可重建资源和小型 ONNX 测试图
 ```
@@ -155,4 +164,4 @@ node <skill-dir>/scripts/verify.mjs docs/python-plugin-protocol.html --output-di
 
 验证环境的 Chromium 限制 `file://` 导航，因此将 skill 校验脚本的页面入口临时改为本机 HTTP 预览，保留其余检查；未在该环境验证直接打开本地文件。交付 HTML 无外部运行依赖，验证截图、报告和临时 PDF 不纳入仓库。
 
-文档版本以各文档页标识为准，已分别标注当前实现与后续规划；更新日期：2026-11-13。文档交互检查与应用功能验收分别进行。
+文档版本以各文档页标识为准，已分别标注当前实现与后续规划；更新日期：2026-12-12。文档交互检查与应用功能验收分别进行。

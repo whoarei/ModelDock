@@ -113,10 +113,12 @@ export function Histogram({ values }: { values: number[] }) {
 }
 export function Performance({ task }: { task: Task | null }) {
   const metrics = task?.metrics;
-  const values = (task?.results || [])
-    .filter((r) => r.status === "succeeded")
-    .map((r) => r.timings_ms.sample_total_ms)
-    .filter((v): v is number => v != null);
+  const values =
+    task?.timing_series ??
+    (task?.results || [])
+      .filter((r) => r.status === "succeeded")
+      .map((r) => r.timings_ms.sample_total_ms)
+      .filter((v): v is number => v != null);
   const stages = [
     ["decode_ms", "读取 / 解码"],
     ["preprocess_ms", "预处理"],
@@ -215,7 +217,24 @@ export function Performance({ task }: { task: Task | null }) {
             <dt>统计口径</dt>
             <dd>不含预热、上传下载及预览生成</dd>
             <dt>精度评估</dt>
-            <dd>未评估 · 当前无标注评估流程</dd>
+            <dd>
+              {task?.report?.evaluation ? (
+                task.report.evaluation.evaluated ? (
+                  <>
+                    Top-1 {number(task.report.evaluation.top1 * 100)}% · Top-
+                    {task.report.evaluation.k}{" "}
+                    {number(task.report.evaluation.top_k * 100)}%<br />
+                    已评估 {task.report.evaluation.evaluated} /{" "}
+                    {task.report.evaluation.total}，排除{" "}
+                    {task.report.evaluation.excluded}
+                  </>
+                ) : (
+                  "无有效样本"
+                )
+              ) : (
+                "未提供标注"
+              )}
+            </dd>
           </dl>
         </section>
       </div>
@@ -223,11 +242,11 @@ export function Performance({ task }: { task: Task | null }) {
         <section className="panel">
           <div className="panel-title">
             <h3>工作进程内存</h3>
-            <span>RSS 采样 · MB</span>
+            <span>RSS 采样 · MiB</span>
           </div>
           <SparkChart
             values={task.resources.map((r) => r.rss_mb)}
-            unit="MB"
+            unit="MiB"
             color="#7183cc"
           />
         </section>

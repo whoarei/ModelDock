@@ -18,7 +18,9 @@ ModelDock 是一款插件化的 Windows 桌面模型测试工具，支持在本�
 - **历史记录与报告**：保存模型、输入和环境摘要，查看逐项错误，导出 JSON/CSV 报告。
 - **应用在线更新**：检查稳定版更新，校验签名后安装，并保留模型、插件环境和测试记录。
 
-当前内置插件仅支持 CPU、batch=1；尚不支持 GPU、视频及标注精度评估。
+Windows x64 上的 EfficientNet、YOLO 和 ResNet ONNX 插件可选择 CPU 或 DirectML GPU，Linux SSH 与 timm 使用 CPU，均为 batch=1。切换运行方案后，在模型管理中重新验证实例。
+
+批量分类支持导入 UTF-8 标注 CSV，表头为 `filename,class_id`。输入图片文件名须唯一，类别编号从 0 开始，与模型类别文件逐行对应。性能分析和 JSON 报告展示成功样本的 Top-1、Top-K 命中率及排除数。暂不支持视频和检测 mAP。
 
 ## 主要功能截图
 

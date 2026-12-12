@@ -1,0 +1,12 @@
+[project]
+name = "modeldock-resnet-directml-runtime"
+version = "0.1.1"
+requires-python = ">=3.11,<3.14"
+dependencies = ["modeldock-sdk==0.1.2", "onnxruntime-directml==1.24.4"]
+
+[tool.uv]
+environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+package = false
+
+[tool.uv.sources]
+modeldock-sdk = {path = "../../vendor/modeldock_sdk-0.1.2-py3-none-any.whl"}

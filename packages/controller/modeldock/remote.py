@@ -304,26 +304,42 @@ def dispatch(ident, command, args):
     args = dict(args)
     args.pop("node_id", None)
     args.pop("destination", None)
-    if command == "install_plugin":
-        from .cli import initialize, plugin_metadata
+    if command in ("install_plugin", "restore_builtin"):
+        from .cli import initialize, BUILTINS
+        from .plugins import register
 
         initialize()
-        plugin = store.get("plugin", args["plugin_id"])
+        if command == "restore_builtin":
+            if args["plugin_id"] not in BUILTINS:
+                raise ValueError("插件不在内置目录中")
+            plugin = register(store.resources() / "plugins" / args["plugin_id"], stage_only=True)
+        else:
+            plugin = store.get("plugin", args["plugin_id"])
+            if args.get("plugin_digest") and (
+                not plugin or args["plugin_digest"] != plugin["digest"]
+            ):
+                return rpc(value, command, args)
         if plugin is None:
             raise ValueError("请先在本机导入该插件包")
         bundle = store.root() / "staging" / (plugin["digest"] + ".zip")
         bundle.parent.mkdir(parents=True, exist_ok=True)
         if not bundle.exists():
-            with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
+            temporary = bundle.with_suffix("." + store.uid() + ".tmp")
+            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
                 for path in sorted(Path(plugin["path"]).rglob("*")):
-                    if path.is_file():
+                    if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc":
                         archive.write(path, path.relative_to(plugin["path"]).as_posix())
+            temporary.replace(bundle)
         uploaded = upload(value, bundle)
-        rpc(value, "import_plugin", dict(path=uploaded))
+        registered = rpc(value, "import_plugin", dict(path=uploaded))
+        if command == "restore_builtin":
+            return registered
     if command == "import_plugin":
         from .plugins import register
 
         return register(args["path"])
+    if command == "start_task" and args.get("annotations_path"):
+        args["annotations_path"] = upload(value, args["annotations_path"])
     if args.pop("source", "remote") == "local":
         if command == "create_model":
             args["weight_path"] = upload(value, args["weight_path"])
@@ -354,7 +370,7 @@ def dispatch(ident, command, args):
         existing = {p["id"] for p in result["plugins"]}
         from .cli import plugin_metadata
 
-        result["plugins"] += [p for p in plugin_metadata() if p["id"] not in existing]
+        result["plugins"] += plugin_metadata(args.get("known_plugins"), existing)
         value.update(status="online", last_error=None)
         store.put("node", ident, value)
     return result

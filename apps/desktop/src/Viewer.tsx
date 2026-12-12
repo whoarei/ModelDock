@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import { api, saveBlob } from "./api";
 import { number } from "./charts";
-import type { Task, Result, PredictionItem } from "./types";
+import type { Task, Result } from "./types";
 const colors = [
   "#25c6ab",
   "#72a8ff",
@@ -407,25 +407,26 @@ export default function Viewer({
               <span>
                 处理耗时 {number(record.timings_ms.sample_total_ms)} ms
               </span>
-              {prediction.artifacts?.map((artifact) => (
-                <button
-                  key={artifact.artifact_id}
-                  className="text-button"
-                  onClick={() =>
-                    api("preview", {
-                      node_id: nodeId,
-                      task_id: task?.id,
-                      artifact_id: artifact.artifact_id,
-                    })
-                      .then((r) =>
-                        setAttachment({ url: r.url, title: artifact.title }),
-                      )
-                      .catch(onError)
-                  }
-                >
-                  查看 {artifact.title}
-                </button>
-              ))}
+              {task &&
+                prediction.artifacts?.map((artifact) => (
+                  <button
+                    key={artifact.artifact_id}
+                    className="text-button"
+                    onClick={() =>
+                      api("preview", {
+                        node_id: nodeId,
+                        task_id: task.id,
+                        artifact_id: artifact.artifact_id,
+                      })
+                        .then((r) =>
+                          setAttachment({ url: r.url, title: artifact.title }),
+                        )
+                        .catch(onError)
+                    }
+                  >
+                    查看 {artifact.title}
+                  </button>
+                ))}
             </div>
           </aside>
         )}

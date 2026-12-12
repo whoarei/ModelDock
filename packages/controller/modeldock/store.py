@@ -148,6 +148,15 @@ def new_job(value):
             or installed.get("fingerprint") != value["environment_fingerprint"]
         ):
             raise ValueError("插件环境已变化，请刷新后重新提交任务")
+        current = db.execute(
+            "SELECT value FROM items WHERE kind='plugin' AND id=?", (value["plugin_id"],)
+        ).fetchone()
+        if not current or json.loads(current[0])["digest"] != installed["plugin_digest"]:
+            raise ValueError("插件包已变化，请刷新后重试")
+        if not db.execute(
+            "SELECT 1 FROM items WHERE kind='model' AND id=?", (value["model_id"],)
+        ).fetchone():
+            raise ValueError("模型实例已删除")
         db.execute(
             "INSERT INTO jobs VALUES(?,?,?)",
             (value["id"], value["state"], json.dumps(value, ensure_ascii=False)),
@@ -155,13 +164,15 @@ def new_job(value):
     return value
 
 
-def update_job(ident, **changes):
+def update_job(ident, *, expected=None, **changes):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute("SELECT value FROM jobs WHERE id=?", (ident,)).fetchone()
         if row is None:
             raise ValueError("测试任务不存在")
         value = json.loads(row[0])
+        if expected and any(value.get(k) != v for k, v in expected.items()):
+            return value
         if value["state"] in TERMINAL:
             return value
         if value["state"] == "CANCEL_REQUESTED" and changes.get("state") in (
@@ -169,6 +180,10 @@ def update_job(ident, **changes):
             "PREPARING",
         ):
             changes.pop("state")
+        if changes.get("state") == "CANCEL_REQUESTED" and value["state"] == "QUEUED":
+            changes.update(state="CANCELLED", finished_at=time.time())
+        if value["state"] == "CANCEL_REQUESTED" and changes.get("state") in TERMINAL:
+            changes["state"] = "CANCELLED"
         value.update(changes)
         value["updated_at"] = time.time()
         db.execute(
@@ -224,6 +239,17 @@ def claim(ident):
             (value["state"], json.dumps(value, ensure_ascii=False), ident),
         )
     return True
+
+
+def write_json(path, value):
+    temporary = path.with_name(path.name + "." + uid() + ".tmp")
+    try:
+        temporary.write_text(
+            json.dumps(value, ensure_ascii=False, allow_nan=False), encoding="utf-8"
+        )
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def digest(path):

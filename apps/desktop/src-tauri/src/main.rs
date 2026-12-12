@@ -42,7 +42,7 @@ fn run(mut command: Command, input: &[u8], timeout: u64) -> Result<Vec<u8>, Stri
     let stderr = child.stderr.take().ok_or("缺少日志通道")?;
     let out = std::thread::spawn(move || {
         let mut bytes = Vec::new();
-        let _ = stdout.take(64 * 1024 * 1024).read_to_end(&mut bytes);
+        let _ = stdout.take(64 * 1024 * 1024 + 1).read_to_end(&mut bytes);
         bytes
     });
     let err = std::thread::spawn(move || {
@@ -62,6 +62,9 @@ fn run(mut command: Command, input: &[u8], timeout: u64) -> Result<Vec<u8>, Stri
     }
     let output = out.join().map_err(|_| "输出读取失败")?;
     let errors = err.join().map_err(|_| "日志读取失败")?;
+    if output.len() > 64 * 1024 * 1024 {
+        return Err("运行器响应超过 64 MiB，请缩小查询范围或导出报告".into());
+    }
     if !status.unwrap().success() {
         return Err(String::from_utf8_lossy(&errors)
             .chars()

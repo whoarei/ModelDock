@@ -7,12 +7,28 @@ from . import store
 from .resources import process_birth
 
 
+START_TIMEOUT = 30
+
+
+def abandoned(item, prefix, timestamp):
+    started = item.get(timestamp)
+    if started is None:
+        return False
+    age = time.time() - started
+    pid = item.get(prefix + "_pid")
+    if not pid:
+        return age >= START_TIMEOUT
+    if age < 3:
+        return False
+    birth = process_birth(pid)
+    return birth != "unknown" and (
+        not birth or item.get(prefix + "_birth") not in (None, "unknown", birth)
+    )
+
+
 def reconcile():
     for task in store.active_jobs():
-        if not task.get("supervisor_pid") or time.time() - task["created_at"] < 3:
-            continue
-        birth = process_birth(task["supervisor_pid"])
-        if birth == "unknown" or birth and task.get("supervisor_birth") in (None, "unknown", birth):
+        if not abandoned(task, "supervisor", "created_at"):
             continue
         worker = task.get("worker_pid")
         expected = task.get("worker_birth")
@@ -31,29 +47,17 @@ def reconcile():
         cancelled = (store.root() / "jobs" / task["id"] / "cancel").exists()
         store.update_job(
             task["id"],
+            expected={
+                key: task.get(key) for key in ("state", "supervisor_pid", "supervisor_birth")
+            },
             state="CANCELLED" if cancelled else "FAILED",
             error="任务监督进程已中断；可查看已保存结果并创建重试任务",
             finished_at=time.time(),
         )
+    from .plugins import rollback
+
     for installation in store.all_items("installation"):
-        if (
-            installation["state"] != "preparing"
-            or not installation.get("prepare_pid")
-            or time.time() - installation["started_at"] < 3
+        if installation["state"] in ("preparing", "uninstalling") and abandoned(
+            installation, "prepare", "started_at"
         ):
-            continue
-        birth = process_birth(installation["prepare_pid"])
-        if (
-            birth == "unknown"
-            or birth
-            and installation.get("prepare_birth") in (None, "unknown", birth)
-        ):
-            continue
-        previous = installation.get("previous")
-        if previous and previous.get("state") == "ready":
-            previous["last_error"] = "环境准备进程中断，已保留先前环境"
-            store.put("installation", installation["id"], previous)
-        else:
-            installation.update(state="failed", error="环境准备进程中断，请重试")
-            installation.pop("previous", None)
-            store.put("installation", installation["id"], installation)
+            rollback(installation, "环境操作进程中断，请重试")

@@ -27,10 +27,7 @@ export const updateService: UpdateService = {
   supported: isTauri(),
   check: async () => (await check({ timeout: 15000 })) as Update | null,
   assertReady: async () => {
-    const readiness = await api<{ ready: boolean; reason: string }>(
-      "update_readiness",
-      { node_id: "local" },
-    );
+    const readiness = await api("update_readiness", { node_id: "local" });
     if (!readiness.ready) throw new Error(readiness.reason);
   },
   restart: relaunch,

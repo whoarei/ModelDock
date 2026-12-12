@@ -6,19 +6,35 @@ import platform
 import sys
 from pathlib import Path
 
-from . import __version__, plugins, store, tasks
+from . import __version__, plugins, store, tasks, results
+
+
+BUILTINS = ("efficientnet", "resnet", "yolo", "timm")
 
 
 def initialize():
-    for name in ("efficientnet", "yolo", "timm"):
+    for name in BUILTINS:
         directory = store.resources() / "plugins" / name
         if not store.get("plugin", name) and (directory / "manifest.json").is_file():
             plugins.register(directory, only_if_missing=True)
 
 
-def plugin_metadata():
-    values = store.all_items("plugin")
-    for plugin in values:
+def plugin_metadata(known=None, exclude=()):
+    values = []
+    for plugin in store.all_items("plugin"):
+        if plugin["id"] in exclude:
+            continue
+        if known and known.get(plugin["id"]) == plugin["digest"]:
+            values.append(
+                dict(
+                    id=plugin["id"],
+                    digest=plugin["digest"],
+                    version=plugin["manifest"]["version"],
+                    cached=True,
+                )
+            )
+            continue
+        values.append(plugin)
         files = {}
         for model in plugin["manifest"]["models"]:
             for source, dest in (
@@ -146,6 +162,20 @@ def local(command, args):
                 with path.open("rb") as f:
                     f.seek(max(0, path.stat().st_size - 6000))
                     item["logs"] = f.read().decode("utf-8", errors="replace")
+        models = store.all_items("model")
+        by_id = {i["id"]: i for i in installs}
+        for model in models:
+            env = by_id.get(model["plugin_id"])
+            if (
+                env
+                and env["state"] == "ready"
+                and model["state"] == "ready"
+                and (
+                    model.get("validation_fingerprint") != env.get("fingerprint")
+                    or model.get("plugin_digest") != env.get("plugin_digest")
+                )
+            ):
+                model["state"] = "stale"
         return dict(
             node=dict(
                 id=os.environ.get("MODELDOCK_NODE_ID", "local"),
@@ -155,33 +185,53 @@ def local(command, args):
                 cpu=platform.processor() or platform.machine(),
                 data_dir=str(store.root()),
             ),
-            plugins=plugin_metadata(),
+            plugins=plugin_metadata(args.get("known_plugins")),
             installations=installs,
-            models=store.all_items("model"),
+            models=models,
             tasks=store.jobs(),
             version=__version__,
         )
+    if command == "restore_builtin":
+        if args["plugin_id"] not in BUILTINS:
+            raise ValueError("插件不在内置目录中")
+        return plugins.register(store.resources() / "plugins" / args["plugin_id"])
     if command == "import_plugin":
         return plugins.register(args["path"])
     if command == "install_plugin":
-        return plugins.install(args["plugin_id"], args["profile_id"])
+        return plugins.install(args["plugin_id"], args["profile_id"], args.get("plugin_digest"))
     if command == "uninstall_plugin":
         return plugins.uninstall(args["plugin_id"])
     if command == "create_model":
         return tasks.create_model(args)
+    if command == "revalidate_model":
+        return tasks.revalidate(args["id"])
     if command == "delete_model":
-        if any(j["model_id"] == args["id"] for j in store.active_jobs()):
-            raise ValueError("模型仍有未完成任务")
-        store.delete("model", args["id"])
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if any(j["model_id"] == args["id"] for j in store.active_jobs(db)):
+                raise ValueError("模型仍有未完成任务")
+            db.execute("DELETE FROM items WHERE kind='model' AND id=?", (args["id"],))
         return dict(ok=True)
     if command == "start_task":
         return tasks.start(args)
     if command == "retry_task":
-        return tasks.retry(args["task_id"])
+        return tasks.retry(args["task_id"], args.get("new_task_id"))
     if command == "cancel_task":
         return tasks.cancel(args["task_id"])
     if command == "task_detail":
-        return tasks.details(args["task_id"])
+        return results.details(
+            args["task_id"],
+            limit=args.get("limit"),
+            offset=args.get("offset", 0),
+            search=args.get("search", ""),
+            status=args.get("status", "all"),
+        )
+    if command == "stage_export":
+        return results.stage(args["task_id"], args.get("format", "json"))
+    if command == "export_chunk":
+        return results.chunk(args["token"], args["offset"])
+    if command == "close_export":
+        return results.chunk(args["token"])
     if command == "export":
         return tasks.export(args["task_id"], args.get("format", "json"))
     if command == "preview":
@@ -225,6 +275,8 @@ def api(command, args):
         from . import remote
 
         return getattr(remote, command)(args)
+    if command == "export" and args.get("destination"):
+        return results.save(args, api)
     node_id = args.get("node_id", "local")
     if node_id != "local":
         from .remote import dispatch
@@ -233,10 +285,14 @@ def api(command, args):
     else:
         value = local(command, args)
     if command == "state":
+        value["builtin_updates"] = [
+            p["id"]
+            for p in value["plugins"]
+            if p["id"] in BUILTINS
+            and (p["version"] if p.get("cached") else p["manifest"]["version"]) == "0.1.0"
+            and p["id"] != "resnet"
+        ]
         value["nodes"] = [dict(id="local", name="本机", kind="local")] + store.all_items("node")
-    if command == "export" and args.get("destination"):
-        Path(args["destination"]).write_text(value["content"], encoding="utf-8")
-        return dict(saved=True, path=args["destination"])
     return value
 
 
@@ -244,6 +300,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["api", "prepare", "supervise", "serve", "download"])
     parser.add_argument("value", nargs="?")
+    parser.add_argument("operation_id", nargs="?")
     parser.add_argument("--port", type=int, default=4317)
     args = parser.parse_args()
     if args.action == "download":
@@ -252,7 +309,7 @@ def main():
         run(args.value)
         return
     if args.action == "prepare":
-        plugins.prepare(args.value)
+        plugins.prepare(args.value, args.operation_id)
         return
     if args.action == "supervise":
         tasks.supervise(args.value)

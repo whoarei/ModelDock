@@ -95,6 +95,55 @@ def test_ssh_deploy_upload_and_disconnected_task(
             ),
         )
         assert model["state"] == "ready", model
+        api("install_plugin", dict(node_id=node["id"], plugin_id="resnet", profile_id="onnx-cpu"))
+        assert (
+            wait_for(
+                lambda: next(
+                    i
+                    for i in api("state", dict(node_id=node["id"]))["installations"]
+                    if i["id"] == "resnet"
+                ),
+                lambda i: i["state"] != "preparing",
+                timeout=240,
+            )["state"]
+            == "ready"
+        )
+        spec = dict(
+            node_id=node["id"],
+            source="local",
+            plugin_id="resnet",
+            model_id="resnet18",
+            labels_path=str(fixtures / "classification-labels.txt"),
+            parameters={"top_k": 2},
+        )
+        bad = api("create_model", dict(spec, weight_path=str(fixtures / "detection-fixture.onnx")))
+        assert bad["state"] == "invalid"
+        net = api("create_model", dict(spec, weight_path=str(fixtures / "color-classifier.onnx")))
+        assert net["state"] == "ready"
+        truth = tmp_path / "truth.csv"
+        truth.write_text("filename,class_id\nred.png,0\nblue.png,1\n")
+        request = dict(
+            node_id=node["id"],
+            source="local",
+            model_instance_id=net["id"],
+            paths=[str(fixtures / "red.png"), str(fixtures / "blue.png")],
+            mode="batch",
+            annotations_path=str(truth),
+        )
+        run = api("start_task", request)
+        query = dict(task_id=run["id"], node_id=node["id"])
+        finished = wait_for(
+            lambda: api("task_detail", dict(query, limit=1, offset=1)),
+            lambda t: t["state"] == "SUCCEEDED",
+            timeout=90,
+        )
+        assert finished["matched"] == 2 and finished["results"][0]["filename"] == "blue.png"
+        assert finished["report"]["evaluation"]["top1"] == 1
+        target = tmp_path / "remote-report.json"
+        api("export", dict(query, destination=str(target)))
+        import json
+
+        assert len(json.loads(target.read_text(encoding="utf-8"))["results"]) == 2
         # URL downloads execute on the node and their cached path is imported
         # directly, without the local-file SFTP upload route.
         from pathlib import Path

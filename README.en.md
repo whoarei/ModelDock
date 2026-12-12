@@ -18,7 +18,9 @@ ModelDock is a plugin-based Windows desktop tool for testing models locally or o
 - **History and reports**: Save model, input, and environment summaries, inspect per-item errors, and export JSON/CSV reports.
 - **In-app updates**: Check for stable releases, verify update signatures, and install while preserving models, plugin environments, and test history.
 
-The bundled plugins currently support CPU execution with batch=1. GPU, video, and accuracy evaluation against labeled data are not yet supported.
+On Windows x64, EfficientNet, YOLO and ResNet ONNX plugins offer CPU and DirectML GPU profiles. Linux SSH nodes and timm use CPU. All profiles use batch size 1. Revalidate instances after switching profiles.
+
+Batch classification accepts a UTF-8 CSV headed `filename,class_id`. Match each unique input filename to a zero-based class index from the model labels. Performance and JSON reports show Top-1 and Top-K accuracy on successful samples and the number excluded. Video and detection mAP are not supported.
 
 ## Screenshots
 

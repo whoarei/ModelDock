@@ -1,4 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { Badge } from "./components/Status";
+import Models from "./pages/Models";
+import Plugins from "./pages/Plugins";
+import Nodes from "./pages/Nodes";
+import HistoryView from "./pages/HistoryView";
+import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   Boxes,
@@ -7,7 +12,6 @@ import {
   History,
   Plus,
   Play,
-  Square,
   Upload,
   FolderOpen,
   Image as ImageIcon,
@@ -15,37 +19,27 @@ import {
   AlertCircle,
   Loader2,
   X,
-  Download,
   RefreshCw,
   Activity,
   Cpu,
   HelpCircle,
   ArrowRight,
-  Trash2,
   Fingerprint,
-  KeyRound,
   ChevronRight,
   SlidersHorizontal,
-  FileText,
-  Network,
 } from "lucide-react";
-import { api, pickFiles, exportTask } from "./api";
-import { Performance, number } from "./charts";
-import Viewer from "./Viewer";
+import { useNode } from "./hooks/useNode";
+import { useTask } from "./hooks/useTask";
+import { submitTask } from "./services/tasks";
+import { api, pickFiles } from "./api";
+import { number } from "./charts";
+import TaskResults from "./components/TaskResults";
 import AppUpdates from "./AppUpdates";
 import WeightDownload from "./WeightDownload";
 import ModelChooser from "./ModelChooser";
 import { APP_VERSION } from "./updater";
-import type {
-  Params,
-  Plugin,
-  ModelSpec,
-  Snapshot,
-  Task,
-  Node,
-  Result,
-} from "./types";
-import { terminal, stateLabel } from "./types";
+import type { Params, ModelSpec, Snapshot, Task, Node } from "./types";
+import { terminal } from "./types";
 
 type Page = "workbench" | "models" | "plugins" | "nodes" | "history";
 const navigation = [
@@ -55,15 +49,6 @@ const navigation = [
   ["nodes", "运行节点", Server],
   ["history", "测试记录", History],
 ] as const;
-const date = (value: number) =>
-  new Intl.DateTimeFormat("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "Asia/Shanghai",
-  }).format(value * 1000);
 const basename = (value: string) => value.split(/[\\/]/).pop() || value;
 function defaults(spec: ModelSpec | undefined): Params {
   return Object.fromEntries(
@@ -87,54 +72,6 @@ function Logo() {
         strokeLinecap="round"
       />
     </svg>
-  );
-}
-function Badge({ state }: { state: string }) {
-  return (
-    <span
-      className={
-        "badge " +
-        (state === "SUCCEEDED" || state === "ready" || state === "online"
-          ? "success"
-          : state === "FAILED" || state === "failed" || state === "invalid"
-            ? "danger"
-            : !terminal.has(state) &&
-                [
-                  "RUNNING",
-                  "PREPARING",
-                  "preparing",
-                  "validating",
-                  "CANCEL_REQUESTED",
-                ].includes(state)
-              ? "working"
-              : "neutral")
-      }
-    >
-      <i />
-      {stateLabel[state] || state}
-    </span>
-  );
-}
-function Empty({
-  icon: Icon = Boxes,
-  title,
-  description,
-  action,
-}: {
-  icon?: any;
-  title: string;
-  description: string;
-  action?: React.ReactNode;
-}) {
-  return (
-    <div className="empty-state">
-      <div className="empty-icon">
-        <Icon size={29} />
-      </div>
-      <h3>{title}</h3>
-      <p>{description}</p>
-      {action}
-    </div>
   );
 }
 function ParamsFields({
@@ -228,12 +165,7 @@ function ParamsFields({
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>("workbench"),
-    [nodeId, setNodeId] = useState("local"),
-    [snapshot, setSnapshot] = useState<Snapshot | null>(null),
-    [nodes, setNodes] = useState<Node[]>([
-      { id: "local", name: "本机", kind: "local" },
-    ]);
+  const [page, setPage] = useState<Page>("workbench");
   const [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(""),
@@ -247,25 +179,19 @@ export default function App() {
   const [selectedModel, setSelectedModel] = useState(""),
     [paths, setPaths] = useState<string[]>([]),
     [remotePaths, setRemotePaths] = useState(""),
-    [source, setSource] = useState("local"),
+    [inputSource, setSource] = useState("local"),
+    [annotations, setAnnotations] = useState(""),
     [mode, setMode] = useState("single"),
     [iterations, setIterations] = useState(100),
     [warmup, setWarmup] = useState(10),
     [threads, setThreads] = useState(1),
     [params, setParams] = useState<Params>({});
-  const [taskId, setTaskId] = useState(""),
-    [detail, setDetail] = useState<Task | null>(null),
-    [sampleId, setSampleId] = useState(""),
-    [view, setView] = useState("preview"),
-    [search, setSearch] = useState(""),
-    [resultSearch, setResultSearch] = useState(""),
-    [resultFilter, setResultFilter] = useState("all");
-  const [modelPlugin, setModelPlugin] = useState("efficientnet"),
-    [modelType, setModelType] = useState("efficientnet_b0"),
+  const [modelPlugin, setModelPlugin] = useState(""),
+    [modelType, setModelType] = useState(""),
     [modelName, setModelName] = useState(""),
     [weight, setWeight] = useState(""),
     [labels, setLabels] = useState(""),
-    [modelParams, setModelParams] = useState<Params>({ top_k: 5 }),
+    [modelParams, setModelParams] = useState<Params>({}),
     [modelSource, setModelSource] = useState("local");
   const [nodeForm, setNodeForm] = useState({
       name: "",
@@ -281,27 +207,12 @@ export default function App() {
     >([]),
     [compareIds, setCompareIds] = useState<string[]>([]),
     [comparison, setComparison] = useState<Task[]>([]);
-  const refreshing = useRef<Record<string, boolean>>({}),
-    nodeRef = useRef(nodeId);
-  nodeRef.current = nodeId;
   const handleError = (value: unknown) =>
     setError(value instanceof Error ? value.message : String(value));
-  async function refresh() {
-    const current = nodeRef.current;
-    if (refreshing.current[current]) return;
-    refreshing.current[current] = true;
-    try {
-      const value = await api<Snapshot>("state", { node_id: current });
-      if (current === nodeRef.current) {
-        setSnapshot(value);
-        setNodes(value.nodes);
-      }
-    } catch (e) {
-      if (current === nodeRef.current) handleError(e);
-    } finally {
-      delete refreshing.current[current];
-    }
-  }
+  const { nodeId, setNodeId, nodes, snapshot, refresh } = useNode(handleError);
+  const taskQuery = useTask(nodeId, handleError);
+  const { setTaskId } = taskQuery;
+  const source = nodeId === "local" ? "local" : inputSource;
   async function perform(name: string, action: () => Promise<unknown>) {
     setBusy(name);
     setError("");
@@ -315,47 +226,18 @@ export default function App() {
     }
   }
   useEffect(() => {
-    setSnapshot(null);
     setError("");
     setTaskId("");
-    setDetail(null);
+    setSource("local");
     setPaths([]);
     setRemotePaths("");
+    setAnnotations("");
     setCompareIds([]);
     setComparison([]);
-    refresh();
-    const timer = setInterval(refresh, nodeId === "local" ? 1800 : 4000);
-    return () => clearInterval(timer);
   }, [nodeId]);
   useEffect(() => {
-    if (!taskId) {
-      setDetail(null);
-      return;
-    }
-    let live = true;
-    let pending = false;
-    async function poll() {
-      if (pending) return;
-      pending = true;
-      try {
-        const value = await api<Task>("task_detail", {
-          node_id: nodeId,
-          task_id: taskId,
-        });
-        if (live) setDetail(value);
-      } catch (e) {
-        if (live) handleError(e);
-      } finally {
-        pending = false;
-      }
-    }
-    poll();
-    const timer = setInterval(poll, nodeId === "local" ? 1200 : 4000);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, [taskId, nodeId]);
+    setAnnotations("");
+  }, [selectedModel, mode, source]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 5000);
@@ -382,6 +264,10 @@ export default function App() {
   const canRunModel = (model: Snapshot["models"][number]) =>
     model.state === "ready" &&
     readyForPlugin(model.plugin_id) &&
+    model.validation_fingerprint ===
+      installations.find((i) => i.id === model.plugin_id)?.fingerprint &&
+    model.plugin_digest ===
+      plugins.find((p) => p.id === model.plugin_id)?.digest &&
     !!plugins
       .find((p) => p.id === model.plugin_id)
       ?.manifest.models.some((m) => m.id === model.model_id);
@@ -408,14 +294,16 @@ export default function App() {
       : currentModel
         ? "Python 插件"
         : "待选择模型";
-  const deviceName = providers.includes("CUDAExecutionProvider")
-    ? "CUDA"
-    : providers.includes("CPUExecutionProvider") ||
-        providers.includes("PyTorchCPU")
-      ? "CPU"
-      : currentModel
-        ? "插件设备"
-        : "未选择模型";
+  const deviceName = providers.includes("DmlExecutionProvider")
+    ? "GPU · DirectML"
+    : providers.includes("CUDAExecutionProvider")
+      ? "CUDA"
+      : providers.includes("CPUExecutionProvider") ||
+          providers.includes("PyTorchCPU")
+        ? "CPU"
+        : currentModel
+          ? "插件设备"
+          : "未选择模型";
   useEffect(() => {
     if (!readyModels.some((m) => m.id === selectedModel))
       setSelectedModel(readyModels[0]?.id || "");
@@ -428,25 +316,11 @@ export default function App() {
         {}),
     });
   }, [selectedModel, spec?.id]);
-  const selectedRecord =
-    detail?.results?.find((r) => r.sample_id === sampleId) ||
-    detail?.results?.find((r) => r.status === "succeeded") ||
-    detail?.results?.[0] ||
-    null;
   const completedTasks = tasks.filter((t) => terminal.has(t.state));
   const recent = completedTasks.find(
     (t) => t.metrics?.stages.sample_total_ms,
   )?.metrics;
   const activeNode = nodes.find((n) => n.id === nodeId);
-  const taskRows = (detail?.results || []).filter(
-    (r) =>
-      (resultFilter === "all" || r.status === resultFilter) &&
-      (!resultSearch ||
-        (r.filename + " " + JSON.stringify(r.prediction))
-          .toLowerCase()
-          .includes(resultSearch.toLowerCase())),
-  );
-
   async function chooseInputs(directory = false) {
     const files = await pickFiles({
       multiple: mode !== "single",
@@ -493,7 +367,13 @@ export default function App() {
   }
   async function startTask() {
     await perform("提交测试", async () => {
-      const value = await api<Task>("start_task", {
+      const value = await submitTask({
+        annotations_path:
+          mode === "batch" &&
+          currentModel?.task === "classification" &&
+          annotations
+            ? annotations
+            : undefined,
         node_id: nodeId,
         model_instance_id: selectedModel,
         paths:
@@ -511,23 +391,19 @@ export default function App() {
         source,
       });
       setTaskId(value.id);
-      setSampleId("");
-      setView("preview");
       setNotice("测试任务已提交");
     });
   }
   async function inspect(task: Task) {
     setTaskId(task.id);
-    setSampleId("");
     setPage("workbench");
-    setView("preview");
   }
   async function compare() {
     await perform("加载对比结果", async () => {
       setComparison(
         await Promise.all(
           compareIds.map((task_id) =>
-            api<Task>("task_detail", { node_id: nodeId, task_id }),
+            api("task_detail", { node_id: nodeId, task_id, limit: 0 }),
           ),
         ),
       );
@@ -757,7 +633,7 @@ export default function App() {
             <div className="connecting">
               <Loader2 className="spin" size={19} />
               <span>正在连接运行节点…</span>
-              <button className="text-button" onClick={refresh}>
+              <button className="text-button" onClick={() => void refresh()}>
                 重试
               </button>
             </div>
@@ -952,6 +828,43 @@ export default function App() {
                         )}
                       </>
                     )}
+                    {mode === "batch" &&
+                      currentModel?.task === "classification" && (
+                        <div className="field">
+                          <span>分类标注 · 可选</span>
+                          <button
+                            className="button subtle"
+                            disabled={!currentModel.labels?.length || !!busy}
+                            onClick={async () => {
+                              try {
+                                const [file] = await pickFiles({
+                                  extensions: ["csv"],
+                                });
+                                if (file) setAnnotations(file);
+                              } catch (e) {
+                                handleError(e);
+                              }
+                            }}
+                          >
+                            {annotations
+                              ? basename(annotations)
+                              : "选择本机标注 CSV"}
+                          </button>
+                          {annotations && (
+                            <button
+                              className="text-button"
+                              onClick={() => setAnnotations("")}
+                            >
+                              移除标注
+                            </button>
+                          )}
+                          <small>
+                            {currentModel.labels?.length
+                              ? "表头 filename,class_id，类别从 0 开始。每张图片一行，文件名须唯一。"
+                              : "评估前请先导入带类别文件的模型。"}
+                          </small>
+                        </div>
+                      )}
                     <div className="config-divider" />
                     <div className="mini-heading">
                       模型参数
@@ -1030,731 +943,76 @@ export default function App() {
                     </p>
                   </div>
                 </section>
-                <div className="workbench-results">
-                  <div className="results-topline">
-                    <div className="tabs">
-                      <button
-                        className={view === "preview" ? "active" : ""}
-                        onClick={() => setView("preview")}
-                      >
-                        效果预览
-                      </button>
-                      <button
-                        className={view === "performance" ? "active" : ""}
-                        onClick={() => setView("performance")}
-                      >
-                        性能分析
-                      </button>
-                    </div>
-                    {detail ? (
-                      <div className="task-actions">
-                        <Badge state={detail.state} />
-                        {!terminal.has(detail.state) && (
-                          <button
-                            className="button small-button"
-                            onClick={() =>
-                              perform("停止测试", () =>
-                                api("cancel_task", {
-                                  node_id: nodeId,
-                                  task_id: detail.id,
-                                }),
-                              )
-                            }
-                          >
-                            <Square size={12} />
-                            停止
-                          </button>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="muted">尚未开始测试</span>
-                    )}
-                  </div>
-                  {detail && !terminal.has(detail.state) && (
-                    <div className="task-progress">
-                      <div>
-                        <Loader2 size={15} className="spin" />
-                        <span>
-                          {detail.phase === "warmup"
-                            ? "预热中"
-                            : detail.phase === "artifacts"
-                              ? "生成预览与报告"
-                              : stateLabel[detail.state]}{" "}
-                          · {detail.completed} / {detail.total}
-                        </span>
-                        <b>
-                          {Math.round(
-                            (detail.completed / Math.max(detail.total, 1)) *
-                              100,
-                          )}
-                          %
-                        </b>
-                      </div>
-                      <div className="progress-track">
-                        <i
-                          style={{
-                            width: `${(detail.completed / Math.max(detail.total, 1)) * 100}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                  {view === "preview" ? (
-                    <Viewer
-                      task={detail}
-                      record={selectedRecord}
-                      nodeId={nodeId}
-                      onError={handleError}
-                    />
-                  ) : (
-                    <Performance task={detail} />
-                  )}
-                  {detail?.error && (
-                    <div className="alert error">
-                      <AlertCircle size={16} />
-                      {detail.error}
-                    </div>
-                  )}
-                  <section className="panel result-table-panel">
-                    <div className="panel-title">
-                      <div className="title-with-icon">
-                        <FileText size={17} />
-                        <h3>样本结果</h3>
-                        <span className="count-pill">
-                          {detail?.results?.length || 0}
-                        </span>
-                      </div>
-                      <div className="export-actions">
-                        <button
-                          disabled={!detail?.results?.length}
-                          onClick={() =>
-                            detail &&
-                            exportTask(detail.id, nodeId, "csv").catch(
-                              handleError,
-                            )
-                          }
-                        >
-                          <Download size={14} />
-                          CSV
-                        </button>
-                        <button
-                          disabled={!detail}
-                          onClick={() =>
-                            detail &&
-                            exportTask(detail.id, nodeId, "json").catch(
-                              handleError,
-                            )
-                          }
-                        >
-                          JSON
-                        </button>
-                      </div>
-                    </div>
-                    <div className="table-toolbar">
-                      <div className="search-field">
-                        <input
-                          aria-label="搜索样本"
-                          placeholder="搜索文件或预测类别…"
-                          value={resultSearch}
-                          onChange={(e) => setResultSearch(e.target.value)}
-                        />
-                      </div>
-                      <select
-                        aria-label="结果状态"
-                        value={resultFilter}
-                        onChange={(e) => setResultFilter(e.target.value)}
-                      >
-                        <option value="all">全部状态</option>
-                        <option value="succeeded">成功</option>
-                        <option value="failed">失败</option>
-                      </select>
-                    </div>
-                    {taskRows.length ? (
-                      <div className="table-scroll samples-scroll">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>文件名称</th>
-                              <th>预测结果</th>
-                              <th>处理耗时</th>
-                              <th>状态</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {taskRows.map((row) => (
-                              <tr
-                                key={row.sample_id}
-                                className={
-                                  selectedRecord?.sample_id === row.sample_id
-                                    ? "selected-row"
-                                    : ""
-                                }
-                                onClick={() => {
-                                  setSampleId(row.sample_id);
-                                  setView("preview");
-                                }}
-                              >
-                                <td>
-                                  <div className="file-cell">
-                                    <ImageIcon size={15} />
-                                    <span>{row.filename}</span>
-                                    <small>#{Number(row.sample_id) + 1}</small>
-                                  </div>
-                                </td>
-                                <td>
-                                  {row.prediction ? (
-                                    row.prediction.top_k
-                                      ?.slice(0, 1)
-                                      .map((i) => i.label)
-                                      .join("") ||
-                                    `${row.prediction.detections?.length || 0} 个目标`
-                                  ) : (
-                                    <span
-                                      className="danger-text"
-                                      title={row.error?.message}
-                                    >
-                                      处理失败
-                                    </span>
-                                  )}
-                                </td>
-                                <td className="mono">
-                                  {number(row.timings_ms.sample_total_ms)}{" "}
-                                  <small>ms</small>
-                                </td>
-                                <td>
-                                  <span
-                                    className={
-                                      "result-status " +
-                                      (row.status === "succeeded"
-                                        ? ""
-                                        : "failed")
-                                    }
-                                  >
-                                    <i />
-                                    {row.status === "succeeded"
-                                      ? "成功"
-                                      : "失败"}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    ) : (
-                      <div className="table-empty">
-                        <ImageIcon size={23} />
-                        <span>
-                          {detail && !terminal.has(detail.state)
-                            ? "正在执行测试，完成后汇总样本结果"
-                            : "运行测试后，样本结果将显示在这里"}
-                        </span>
-                      </div>
-                    )}
-                  </section>
-                  {detail?.logs && (
-                    <details className="panel task-logs">
-                      <summary>查看运行日志</summary>
-                      <pre>{detail.logs}</pre>
-                    </details>
-                  )}
-                </div>
+                <TaskResults
+                  key={nodeId + taskQuery.taskId}
+                  task={taskQuery}
+                  nodeId={nodeId}
+                  perform={perform}
+                  handleError={handleError}
+                />
               </div>
             </>
           )}
 
           {page === "models" && (
-            <>
-              <div className="list-toolbar">
-                <div className="search-field">
-                  <input
-                    aria-label="搜索模型"
-                    placeholder="搜索模型名称…"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-                <span>{models.length} 个模型实例</span>
-              </div>
-              {models.length ? (
-                <div className="model-grid">
-                  {models
-                    .filter((m) =>
-                      m.name.toLowerCase().includes(search.toLowerCase()),
-                    )
-                    .map((model) => (
-                      <section className="panel model-card" key={model.id}>
-                        <div className="model-card-top">
-                          <div className={"model-type-icon " + model.task}>
-                            <Boxes size={23} />
-                          </div>
-                          <Badge
-                            state={
-                              model.state === "ready" && !canRunModel(model)
-                                ? "unavailable"
-                                : model.state
-                            }
-                          />
-                        </div>
-                        <h3>{model.name}</h3>
-                        <p>
-                          {plugins
-                            .find((p) => p.id === model.plugin_id)
-                            ?.manifest.models.find(
-                              (m) => m.id === model.model_id,
-                            )?.name || model.model_id}{" "}
-                          ·{" "}
-                          {model.task === "classification"
-                            ? "图像分类"
-                            : "目标检测"}
-                        </p>
-                        <dl>
-                          <dt>权重大小</dt>
-                          <dd>
-                            {(model.weight.size / 1024 / 1024).toFixed(2)} MB
-                          </dd>
-                          <dt>类别映射</dt>
-                          <dd>
-                            {model.labels
-                              ? model.labels.length + " 个类别"
-                              : "使用类别编号"}
-                          </dd>
-                          <dt>SHA-256</dt>
-                          <dd className="mono">
-                            {model.weight.sha256.slice(0, 12)}…
-                          </dd>
-                        </dl>
-                        {model.error && (
-                          <p className="danger-text small-text">
-                            {model.error}
-                          </p>
-                        )}
-                        <div className="card-actions">
-                          <button
-                            className="button primary"
-                            disabled={!canRunModel(model)}
-                            onClick={() => {
-                              setSelectedModel(model.id);
-                              setPage("workbench");
-                            }}
-                          >
-                            开始测试
-                            <ArrowRight size={15} />
-                          </button>
-                          <button
-                            className="icon-button"
-                            title="删除模型实例（保留权重缓存）"
-                            disabled={!!busy}
-                            onClick={() =>
-                              perform("删除模型", () =>
-                                api("delete_model", {
-                                  node_id: nodeId,
-                                  id: model.id,
-                                }),
-                              )
-                            }
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                      </section>
-                    ))}
-                </div>
-              ) : (
-                <section className="panel">
-                  <Empty
-                    title="添加你的第一个模型"
-                    description="先准备插件运行环境，再导入与支持模型匹配的权重。"
-                    action={
-                      <button className="button primary" onClick={openModel}>
-                        <Plus size={16} />
-                        导入模型
-                      </button>
-                    }
-                  />
-                </section>
-              )}
-            </>
+            <Models
+              key={nodeId}
+              nodeId={nodeId}
+              busy={busy}
+              perform={perform}
+              models={models}
+              plugins={plugins}
+              canRunModel={canRunModel}
+              readyForPlugin={readyForPlugin}
+              openModel={openModel}
+              setPage={setPage}
+              setSelectedModel={setSelectedModel}
+              setError={setError}
+            />
           )}
 
           {page === "plugins" && (
-            <>
-              <div className="section-caption">
-                <Puzzle size={16} />
-                <span>
-                  支持模型由插件声明。每个节点、每个插件拥有一个独立的运行环境。
-                </span>
-              </div>
-              <div className="plugin-grid">
-                {plugins.map((plugin) => {
-                  const installation = installations.find(
-                    (i) => i.id === plugin.id,
-                  );
-                  const environmentState =
-                    installation?.state === "ready" &&
-                    installation.plugin_digest !== plugin.digest
-                      ? "outdated"
-                      : installation?.state;
-                  return (
-                    <section className="panel plugin-card" key={plugin.id}>
-                      <div className="plugin-card-heading">
-                        <div className="plugin-icon">
-                          <Puzzle size={23} />
-                        </div>
-                        <div>
-                          <h3>{plugin.manifest.name}</h3>
-                          <p>v{plugin.manifest.version} · Python 插件</p>
-                        </div>
-                        {installation ? (
-                          <Badge
-                            state={environmentState || installation.state}
-                          />
-                        ) : (
-                          <span className="badge neutral">未安装</span>
-                        )}
-                      </div>
-                      <div className="supported-label">支持的模型</div>
-                      <div className="model-tags">
-                        {plugin.manifest.models.slice(0, 8).map((m) => (
-                          <span key={m.id}>{m.name}</span>
-                        ))}
-                        {plugin.manifest.models.length > 8 && (
-                          <span>
-                            共 {plugin.manifest.models.length} 个配置 ·
-                            导入时搜索
-                          </span>
-                        )}
-                      </div>
-                      <div className="plugin-runtime">
-                        <Cpu size={16} />
-                        <span>运行方案</span>
-                        <strong>
-                          {installation?.profile_id ||
-                            plugin.manifest.runtime_profiles[0].id}
-                        </strong>
-                        <span className="runtime-python">
-                          {installation?.python_version || "Python · uv 管理"}
-                        </span>
-                      </div>
-                      {(installation?.error || installation?.last_error) && (
-                        <p className="danger-text small-text">
-                          {installation.error || installation.last_error}
-                        </p>
-                      )}
-                      <div className="card-actions">
-                        <button
-                          className={
-                            "button " +
-                            (installation?.state === "ready" ? "" : "primary")
-                          }
-                          disabled={
-                            !!busy || installation?.state === "preparing"
-                          }
-                          onClick={() =>
-                            perform("准备插件环境", () =>
-                              api("install_plugin", {
-                                node_id: nodeId,
-                                plugin_id: plugin.id,
-                                profile_id:
-                                  plugin.manifest.runtime_profiles[0].id,
-                              }),
-                            )
-                          }
-                        >
-                          {installation?.state === "preparing" ? (
-                            <Loader2 size={16} className="spin" />
-                          ) : (
-                            <RefreshCw size={16} />
-                          )}{" "}
-                          {installation?.state === "ready"
-                            ? "修复运行环境"
-                            : installation?.state === "preparing"
-                              ? "正在准备…"
-                              : "准备运行环境"}
-                        </button>
-                        {installation?.state === "ready" && (
-                          <button
-                            className="button subtle"
-                            onClick={() =>
-                              perform("卸载插件环境", () =>
-                                api("uninstall_plugin", {
-                                  node_id: nodeId,
-                                  plugin_id: plugin.id,
-                                }),
-                              )
-                            }
-                          >
-                            卸载环境
-                          </button>
-                        )}
-                        <span className="muted small-text">
-                          {plugin.manifest.models.length} 个模型
-                        </span>
-                      </div>
-                      {installation?.logs && (
-                        <details className="install-logs">
-                          <summary>
-                            安装日志{" "}
-                            {installation.state === "preparing"
-                              ? "· 持续更新"
-                              : ""}
-                          </summary>
-                          <pre>{installation.logs}</pre>
-                        </details>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
-              {!plugins.length && snapshot && (
-                <section className="panel">
-                  <Empty
-                    icon={Puzzle}
-                    title="没有可用插件"
-                    description="导入包含 manifest.json、代码和锁文件的插件 ZIP 包。"
-                  />
-                </section>
-              )}
-            </>
+            <Plugins
+              key={nodeId}
+              nodeId={nodeId}
+              busy={busy}
+              perform={perform}
+              snapshot={snapshot}
+              plugins={plugins}
+              installations={installations}
+            />
           )}
 
           {page === "nodes" && (
-            <div className="node-grid">
-              <section className="panel node-card">
-                <div className="node-card-heading">
-                  <div className="node-icon">
-                    <Cpu size={25} />
-                  </div>
-                  <Badge state="online" />
-                </div>
-                <h3>本机</h3>
-                <p>
-                  Local ·{" "}
-                  {nodeId === "local"
-                    ? snapshot?.node.platform
-                    : "Windows / Linux"}
-                </p>
-                <div className="node-description">
-                  直接使用当前电脑的 CPU
-                  运行模型。环境由应用管理，模型与结果保存在用户目录。
-                </div>
-                <button
-                  className="button wide"
-                  disabled={!!busy}
-                  onClick={() => setNodeId("local")}
-                >
-                  {nodeId === "local" ? (
-                    <CheckCircle2 size={15} />
-                  ) : (
-                    <ArrowRight size={15} />
-                  )}{" "}
-                  {nodeId === "local" ? "当前节点" : "切换到本机"}
-                </button>
-              </section>
-              {nodes
-                .filter((n) => n.kind === "ssh")
-                .map((n) => (
-                  <section className="panel node-card" key={n.id}>
-                    <div className="node-card-heading">
-                      <div className="node-icon remote">
-                        <Network size={25} />
-                      </div>
-                      <Badge state={n.status || "unconfigured"} />
-                    </div>
-                    <h3>{n.name}</h3>
-                    <p className="mono">
-                      {n.user}@{n.host}:{n.port}
-                    </p>
-                    <div className="node-description">
-                      Linux · SSH / SFTP
-                      <br />
-                      {n.trusted
-                        ? "主机指纹已核对"
-                        : "首次连接前，请核对主机指纹"}
-                    </div>
-                    {n.last_error && (
-                      <p className="danger-text small-text">{n.last_error}</p>
-                    )}
-                    <div className="node-card-actions">
-                      {!n.trusted ? (
-                        <button
-                          className="button"
-                          disabled={!!busy}
-                          onClick={() =>
-                            perform("扫描主机指纹", async () => {
-                              setFingerprints(
-                                await api("scan_node", { id: n.id }),
-                              );
-                              setFingerprintNode(n);
-                              setModal("fingerprint");
-                            })
-                          }
-                        >
-                          <Fingerprint size={15} />
-                          核对指纹
-                        </button>
-                      ) : (
-                        <button
-                          className="button"
-                          disabled={!!busy}
-                          onClick={() =>
-                            perform("连接并部署节点", async () => {
-                              await api("connect_node", { id: n.id });
-                              setNotice("远程节点已通过连接与后台任务检查");
-                            })
-                          }
-                        >
-                          <RefreshCw size={15} />
-                          检查并部署
-                        </button>
-                      )}
-                      <button
-                        className="button primary"
-                        disabled={!!busy || n.status !== "online"}
-                        onClick={() => {
-                          setNodeId(n.id);
-                          setPage("workbench");
-                        }}
-                      >
-                        使用节点
-                      </button>
-                      <button
-                        className="icon-button"
-                        title="移除连接（不删除远端数据）"
-                        disabled={!!busy}
-                        onClick={() =>
-                          perform("移除连接", async () => {
-                            await api("remove_node", { id: n.id });
-                            if (nodeId === n.id) setNodeId("local");
-                          })
-                        }
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-                  </section>
-                ))}
-            </div>
+            <Nodes
+              key={nodeId}
+              nodeId={nodeId}
+              busy={busy}
+              perform={perform}
+              snapshot={snapshot}
+              nodes={nodes}
+              setNodeId={setNodeId}
+              setPage={setPage}
+              setNotice={setNotice}
+              setFingerprints={setFingerprints}
+              setFingerprintNode={setFingerprintNode}
+              setModal={setModal}
+            />
           )}
 
           {page === "history" && (
-            <section className="panel">
-              <div className="panel-title">
-                <h3>测试记录</h3>
-                <span>最近 100 次 · {activeNode?.name}</span>
-              </div>
-              {tasks.length ? (
-                <div className="table-scroll">
-                  <table className="history-table">
-                    <thead>
-                      <tr>
-                        <th></th>
-                        <th>模型 / 任务</th>
-                        <th>模式</th>
-                        <th>样本</th>
-                        <th>平均耗时</th>
-                        <th>状态</th>
-                        <th>创建时间</th>
-                        <th></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {tasks.map((task) => (
-                        <tr key={task.id}>
-                          <td>
-                            <input
-                              aria-label={
-                                "对比 " +
-                                task.model_name +
-                                " " +
-                                task.id.slice(0, 6)
-                              }
-                              type="checkbox"
-                              disabled={!terminal.has(task.state)}
-                              checked={compareIds.includes(task.id)}
-                              onChange={(e) =>
-                                setCompareIds(
-                                  e.target.checked
-                                    ? [...compareIds.slice(-2), task.id]
-                                    : compareIds.filter((id) => id !== task.id),
-                                )
-                              }
-                            />
-                          </td>
-                          <td>
-                            <strong>{task.model_name}</strong>
-                            <small className="row-subtitle mono">
-                              {task.id.slice(0, 10)}
-                            </small>
-                          </td>
-                          <td>
-                            {task.mode === "benchmark"
-                              ? "性能"
-                              : task.mode === "single"
-                                ? "单图"
-                                : "批量"}
-                          </td>
-                          <td>
-                            {task.completed} / {task.total}
-                          </td>
-                          <td className="mono">
-                            {number(task.metrics?.stages.sample_total_ms?.mean)}{" "}
-                            ms
-                          </td>
-                          <td>
-                            <Badge state={task.state} />
-                          </td>
-                          <td>{date(task.created_at)}</td>
-                          <td>
-                            <button
-                              className="text-button"
-                              onClick={() => inspect(task)}
-                            >
-                              查看
-                              <ChevronRight size={14} />
-                            </button>
-                            {terminal.has(task.state) && (
-                              <button
-                                className="text-button retry-button"
-                                disabled={!!busy}
-                                onClick={() =>
-                                  perform("按配置重测", async () => {
-                                    const value = await api<Task>(
-                                      "retry_task",
-                                      { node_id: nodeId, task_id: task.id },
-                                    );
-                                    setTaskId(value.id);
-                                    setPage("workbench");
-                                    setView("preview");
-                                  })
-                                }
-                              >
-                                重测
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <Empty
-                  icon={History}
-                  title="还没有测试记录"
-                  description="完成一次测试后，配置、样本结果和性能统计会保存在这里。"
-                  action={
-                    <button
-                      className="button"
-                      onClick={() => setPage("workbench")}
-                    >
-                      前往工作台
-                      <ArrowRight size={15} />
-                    </button>
-                  }
-                />
-              )}
-            </section>
+            <HistoryView
+              key={nodeId}
+              nodeId={nodeId}
+              busy={busy}
+              perform={perform}
+              tasks={tasks}
+              activeNode={activeNode}
+              compareIds={compareIds}
+              setCompareIds={setCompareIds}
+              setPage={setPage}
+              inspect={inspect}
+            />
           )}
           <footer className="app-footer">
             <span>ModelDock {APP_VERSION}</span>
@@ -2173,7 +1431,7 @@ export default function App() {
                 </div>
               </form>
             )}
-            {modal === "fingerprint" && (
+            {modal === "fingerprint" && fingerprintNode && (
               <>
                 <p className="muted">
                   请通过可信渠道核对 {fingerprintNode?.host}{" "}
@@ -2195,7 +1453,7 @@ export default function App() {
                     onClick={() =>
                       perform("保存主机指纹", async () => {
                         await api("trust_node", {
-                          id: fingerprintNode?.id,
+                          id: fingerprintNode.id,
                           fingerprints: fingerprints.map((f) => f.fingerprint),
                         });
                         setModal(null);
@@ -2307,9 +1565,9 @@ export default function App() {
                   </div>
                 </div>
                 <div className="help-note">
-                  当前参考插件使用
-                  CPU、batch=1。GPU、视频和带标注的精度评估尚未开放。SSH
-                  节点需要已启用的 OpenSSH 客户端。
+                  参考插件使用 batch=1。Windows ONNX 插件可选择
+                  DirectML，默认使用 CPU。批量分类可导入 CSV 标注评估 Top-1 和
+                  Top-K。SSH 节点需要 OpenSSH 客户端。
                 </div>
               </div>
             )}
