@@ -2,9 +2,19 @@
 
 本文保留使用约定、开发、验证、发布和文档维护说明。下列命令默认从仓库根目录执行，另有说明的除外。
 
-当前参考插件使用 batch=1 和 NCHW float32 输入。Windows 的 ONNX 插件支持 CPU 和 DirectML，Linux 与 timm 使用 CPU。视频、检测 mAP 和纯推理张量基准尚未开放。分类概率和检测置信度均不代表准确率。
+当前参考插件使用 batch=1 和 NCHW float32 输入。Windows 的 ONNX 插件支持 CPU 和 DirectML，Linux 与 timm 使用 CPU。检测 mAP 和纯推理张量基准尚未开放。分类概率和检测置信度均不代表准确率。
 
 参考分类插件采用 RGB、中心裁剪、ImageNet 均值/方差，B0 为 224×224，B1 为 240×240，输出为 logits。不同预处理约定请创建自己的插件。
+
+## 批量图片与视频
+
+图片列表随滚动位置加载，Ctrl 加滚轮调整缩略图大小。方向键切换已选图片，定位按钮返回选中项。点击未推理的缩略图会提交单图任务，单独保留测试记录。调整模型和参数会清除当前预览选择。
+
+在“批量”中选择“视频”，导入单个 MP4、MOV、AVI、MKV、WebM 或 M4V 文件。读取视频的机器需要在 PATH 中提供 ffmpeg 和 ffprobe。SSH 节点需先重新部署控制器。使用本机源时本机先建立索引，首次推理上传原视频到节点的摘要缓存。使用节点已有路径可以省去上传。开发用浏览器通过上传桥保存输入副本，单文件上限 2 GiB。桌面端直接引用原文件。
+
+默认每秒 1 帧，可按间隔、均匀数量或全部帧采样。开始时间包含在内，结束时间不包含在内，以秒计。单次最多选择 250000 帧。索引按首个视频流的数据包显示时间排序，要求每帧对应一个有效且唯一的显示时间。跳转框接受秒或分秒，定位到指定时间及之后的首个采样帧，超过最后采样点时定位到末帧。批量运行期间点击未完成帧会跟随该任务进度。
+
+视频索引位于数据目录的 video-index。缩略图缓存在 video-thumbs.sqlite，按最近访问顺序淘汰，图片内容预算为每节点 512 MiB。SQLite 可以复用已释放的页，数据库文件还包含索引等开销。前端按 128 MiB、最多 400 项缓存缩略图。任务使用单个临时 PNG，不保存逐帧高清预览。请保留原视频以便历史预览。报告中的抽帧时间与图片处理耗时分开记录，吞吐量计入抽帧，只统计实际执行的成功帧。
 
 ## YOLO 目标检测
 
@@ -81,6 +91,8 @@ uv run python scripts/prepare_resources.py --rust-licenses
 
 ## 测试与 Windows 构建
 
+Windows 上用 PowerShell 7 的后台入口运行测试，例如 `./scripts/run-hidden.ps1 uv run --locked pytest`。在 `apps/desktop` 中用 `../../scripts/run-hidden.ps1 node node_modules/@playwright/test/cli.js test` 运行无头浏览器测试。调用程序直接传递参数，结束后返回日志和退出码。原生桌面及升级交互测试会启动应用窗口，应在专用测试桌面运行。
+
 ```sh
 uv run ruff check packages plugins scripts tests
 uv run pytest
@@ -101,7 +113,7 @@ npm run build --prefix apps/desktop
 
 ## 发布维护
 
-应用版本由桌面 package.json、Tauri 配置、Cargo.toml 与控制器版本共同维护。SDK（当前 0.1.3）和参考插件采用各自的兼容版本，不随应用版本一起升级。
+应用版本由桌面 package.json、Tauri 配置、Cargo.toml 与控制器版本共同维护。SDK（当前 0.1.4）和参考插件采用各自的兼容版本，不随应用版本一起升级。
 
 推送 `v<应用版本>` 标签会先运行完整验证并构建 NSIS 包。配置仓库 Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后，构建器创建签名草稿，升级验证通过后才会发布稳定版。没有签名 Secret 时仅生成草稿 Release，不能将未签名包发布为在线更新。
 
@@ -109,7 +121,7 @@ npm run build --prefix apps/desktop
 
 ```sh
 cd apps/desktop
-npm run tauri -- signer sign --private-key-path <private-key-file> --app-version 0.5.0 <installer.exe>
+npm run tauri -- signer sign --private-key-path <private-key-file> --app-version 0.6.0 <installer.exe>
 cd ../..
 uv run python scripts/release_assets.py <release-dir> --record
 ```

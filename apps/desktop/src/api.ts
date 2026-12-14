@@ -10,6 +10,8 @@ import type {
   Snapshot,
   Plugin,
   DownloadState,
+  VideoInfo,
+  Sampling,
 } from "./types";
 type Target = { node_id: string };
 type ByTask = Target & { task_id: string };
@@ -25,6 +27,8 @@ export type StartRequest = Target & {
   threads: number;
   parameters: Params;
   annotations_path?: string;
+  video?: Sampling;
+  reuse?: Record<string, string>;
 };
 type StateResponse = Omit<Snapshot, "plugins"> & {
   plugins: (Plugin | { id: string; digest: string; cached: true })[];
@@ -32,13 +36,31 @@ type StateResponse = Omit<Snapshot, "plugins"> & {
 type Commands = {
   state: [Target & { known_plugins?: Record<string, string> }, StateResponse];
   start_task: [StartRequest & { task_id: string }, Task];
-  retry_task: [ByTask & { new_task_id: string }, Task];
+  retry_task: [ByTask & { new_task_id: string; sample_id?: string }, Task];
+  list_images: [
+    Target & { paths: string[] },
+    { path: string; filename: string }[],
+  ];
+  video_info: [
+    Target & { paths: string[]; video: Sampling },
+    VideoInfo & { frames: [number, number][] },
+  ];
+  video_thumbnails: [
+    Target & { paths: string[]; video: Sampling; sample_ids: string[] },
+    string[],
+  ];
+  video_time: [ByTask & { timestamp_ms: number }, number];
+  thumbnails: [
+    (Target & { paths: string[] }) | (ByTask & { sample_ids: string[] }),
+    (string | null)[],
+  ];
   task_detail: [
     ByTask & {
       limit: number;
       offset?: number;
       status?: string;
       search?: string;
+      include_pending?: boolean;
     },
     Task,
   ];
@@ -103,6 +125,8 @@ type Commands = {
       pretrained: boolean;
     },
     DownloadState,
+    VideoInfo,
+    Sampling,
   ];
   download_status: [DownloadId, DownloadState];
   cancel_download: [DownloadId, DownloadState];
@@ -140,9 +164,10 @@ export async function pickFiles(
     const value = await open({
       multiple: options.multiple || false,
       directory: options.directory || false,
-      filters: options.extensions
-        ? [{ name: "文件", extensions: options.extensions }]
-        : undefined,
+      filters:
+        !options.directory && options.extensions
+          ? [{ name: "文件", extensions: options.extensions }]
+          : undefined,
     });
     return value ? (Array.isArray(value) ? value : [value]) : [];
   }
@@ -167,6 +192,14 @@ export async function pickFiles(
       try {
         const paths: string[] = [];
         for (const file of Array.from(input.files || [])) {
+          if (
+            options.directory &&
+            options.extensions &&
+            !options.extensions.some((ext) =>
+              file.name.toLowerCase().endsWith("." + ext),
+            )
+          )
+            continue;
           const response = await (
             await fetch("/api/upload?name=" + encodeURIComponent(file.name), {
               method: "POST",
@@ -176,6 +209,8 @@ export async function pickFiles(
           if (!response.ok) throw new Error(response.error.message);
           paths.push(response.data.path);
         }
+        if (options.directory && !paths.length)
+          throw new Error("目录中没有支持的图片");
         resolve(paths);
       } catch (error) {
         reject(error);

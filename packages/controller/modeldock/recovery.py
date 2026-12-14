@@ -44,6 +44,8 @@ def reconcile():
                     os.killpg(worker, signal.SIGKILL)
             except (ProcessLookupError, subprocess.TimeoutExpired):
                 pass
+        if task.get("video"):
+            (store.root() / "jobs" / task["id"] / "video-frame.png").unlink(missing_ok=True)
         cancelled = (store.root() / "jobs" / task["id"] / "cancel").exists()
         store.update_job(
             task["id"],

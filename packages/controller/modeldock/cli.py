@@ -129,6 +129,7 @@ def local(command, args):
         )
         subprocess.Popen(
             [sys.executable, "-c", script],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -233,10 +234,35 @@ def local(command, args):
                 raise ValueError("模型仍有未完成任务")
             db.execute("DELETE FROM items WHERE kind='model' AND id=?", (args["id"],))
         return dict(ok=True)
+    if command == "video_time":
+        from bisect import bisect_left
+
+        job = store.job(args["task_id"])
+        directory = store.root() / "jobs" / job["id"]
+        config = json.loads((directory / "task.json").read_text(encoding="utf-8"))
+        frames = config["video"]["frames"]
+        return min(
+            len(frames) - 1, bisect_left(frames, args["timestamp_ms"] * 1000, key=lambda f: f[1])
+        )
+    if command == "video_info":
+        from . import video
+
+        return video.plan(video.source(args["paths"]), args["video"])
+    if command == "video_thumbnails":
+        from . import video
+
+        path = video.source(args["paths"])
+        return video.thumbnails(path, video.plan(path, args["video"]), args["sample_ids"])
+    if command == "list_images":
+        return [dict(path=p, filename=Path(p).name) for p in tasks.image_paths(args["paths"])]
+    if command == "thumbnails":
+        from .thumbnails import thumbnails
+
+        return thumbnails(args)
     if command == "start_task":
         return tasks.start(args)
     if command == "retry_task":
-        return tasks.retry(args["task_id"], args.get("new_task_id"))
+        return tasks.retry(args["task_id"], args.get("new_task_id"), args.get("sample_id"))
     if command == "cancel_task":
         return tasks.cancel(args["task_id"])
     if command == "task_detail":
@@ -246,6 +272,7 @@ def local(command, args):
             offset=args.get("offset", 0),
             search=args.get("search", ""),
             status=args.get("status", "all"),
+            include_pending=args.get("include_pending", False),
         )
     if command == "stage_export":
         return results.stage(args["task_id"], args.get("format", "json"))
@@ -278,6 +305,12 @@ def local(command, args):
         sample_id = args["sample_id"]
         if not isinstance(sample_id, str) or not sample_id.isdigit() or len(sample_id) != 6:
             raise ValueError("样本标识无效")
+        if value.get("video"):
+            from . import video
+
+            directory = store.root() / "jobs" / value["id"]
+            config = json.loads((directory / "task.json").read_text(encoding="utf-8"))
+            return video.preview(Path(config["paths"][0]), config["video"], sample_id)
         path = store.root() / "jobs" / value["id"] / "previews" / (sample_id + ".jpg")
         if not path.exists():
             return dict(url=None)

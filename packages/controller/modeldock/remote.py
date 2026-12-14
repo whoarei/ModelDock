@@ -346,21 +346,14 @@ def dispatch(ident, command, args):
             if args.get("labels_path"):
                 args["labels_path"] = upload(value, args["labels_path"])
         if command == "start_task":
-            from .tasks import IMAGE_SUFFIXES
+            from .tasks import image_paths
+            from .video import source
 
-            sources = []
-            for path in map(Path, args.get("paths", [])):
-                sources.extend(
-                    [
-                        p
-                        for p in sorted(path.rglob("*"))
-                        if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES
-                    ]
-                    if path.is_dir()
-                    else [path]
-                )
-            if len(sources) > 10000:
-                raise ValueError("最多上传 10000 张图片")
+            sources = (
+                [source(args["paths"])]
+                if args.get("video") is not None
+                else image_paths(args.get("paths", []))
+            )
             args["paths"] = [upload(value, p) for p in sources]
     result = rpc(value, command, args, timeout=180)
     if command == "state":

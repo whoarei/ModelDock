@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { runTool } from "./test-process.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -14,7 +15,7 @@ const data = path.join(root, "test-results/native-runtime");
 const fixtures = path.join(root, "test-results/native-fixtures");
 const output = path.join(root, "test-results/native-ui");
 await fs.mkdir(output, { recursive: true });
-execFileSync(
+runTool(
   "uv",
   [
     "run",
@@ -26,7 +27,7 @@ execFileSync(
   ],
   { stdio: "inherit" },
 );
-execFileSync("uv", ["python", "install", "3.12.14"], {
+runTool("uv", ["python", "install", "3.12.14"], {
   stdio: "inherit",
   env: { ...process.env, UV_PYTHON_INSTALL_DIR: path.join(data, "python") },
 });
@@ -48,6 +49,7 @@ const weightServer = http.createServer((request, response) => {
 await new Promise((resolve) => weightServer.listen(0, "127.0.0.1", resolve));
 const weightURL = `http://127.0.0.1:${weightServer.address().port}/model.onnx`;
 const app = spawn(binary, [], {
+  windowsHide: true,
   env: {
     ...process.env,
     MODELDOCK_DATA_DIR: data,
@@ -146,7 +148,7 @@ try {
     assert.equal(state.installations.find((i) => i.id === name).state, "ready");
   }
   const timmPython = state.installations.find((i) => i.id === "timm").python;
-  execFileSync(timmPython, [
+  runTool(timmPython, [
     path.join(root, "scripts/create_timm_fixtures.py"),
     fixtures,
   ]);
@@ -340,7 +342,7 @@ try {
       .catch(() => {});
   await fs.writeFile(path.join(output, "failure.txt"), String(error));
   try {
-    const diagnostics = execFileSync(
+    const diagnostics = runTool(
       "powershell.exe",
       [
         "-NoProfile",

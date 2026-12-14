@@ -93,7 +93,7 @@ def publish(path, data):
     temporary.replace(path)
 
 
-def run(ident):
+def run(ident, frame_source=None):
     directory = Path(os.environ["MODELDOCK_DATA_DIR"]) / "jobs" / ident
 
     def progress(**fields):
@@ -104,6 +104,7 @@ def run(ident):
     progress(pid=os.getpid())
     config = json.loads((directory / "task.json").read_text(encoding="utf-8"))
     context = Context(ident, config["node_id"], directory)
+    frames = frame_source(config, directory) if frame_source else None
     plugin = None
     records = []
     failures = 0
@@ -140,60 +141,74 @@ def run(ident):
         try:
             for index in range(config["iterations"]):
                 context.raise_if_cancelled()
-                value = config["inputs"][index % len(config["inputs"])]
-                sample = Sample(str(index).zfill(6), Path(value["path"]), value["sha256"])
+                fields, reused = {}, None
+                if frames is not None:
+                    value, fields, reused = next(frames)
+                else:
+                    value = config["inputs"][index % len(config["inputs"])]
+                    fields["filename"] = Path(value["path"]).name
                 record = dict(
                     record_schema="sample-result/1",
                     task_id=ident,
-                    sample_id=sample.sample_id,
-                    filename=sample.path.name,
+                    sample_id=str(index).zfill(6),
                     status="failed",
                     prediction=None,
                     error=None,
                     timings_ms={},
+                    **fields,
                 )
-                try:
-                    context.timings = {}
-                    start = time.perf_counter_ns()
-                    prediction = plugin.predict(sample, params, context)
-                    elapsed = (time.perf_counter_ns() - start) / 1e6
-                    validate_prediction(
-                        prediction,
-                        model,
-                        sample,
-                        instance.get("labels"),
-                        context.artifacts.registry,
+                if reused is not None:
+                    record.update(
+                        status="succeeded",
+                        prediction=reused["prediction"],
+                        reused_from=reused["task_id"],
                     )
-                    if (
-                        sample.sample_id in context.image_sizes
-                        and prediction["image_size"] != context.image_sizes[sample.sample_id]
-                    ):
-                        raise PluginError(
-                            "结果尺寸与原图不一致",
-                            "INVALID_PREDICTION",
-                            "validate",
-                            "sample",
+                else:
+                    sample = Sample(record["sample_id"], Path(value["path"]), value["sha256"])
+                    try:
+                        context.timings = {}
+                        start = time.perf_counter_ns()
+                        prediction = plugin.predict(sample, params, context)
+                        elapsed = (time.perf_counter_ns() - start) / 1e6
+                        validate_prediction(
+                            prediction,
+                            model,
+                            sample,
+                            instance.get("labels"),
+                            context.artifacts.registry,
                         )
-                    timings = dict(
-                        decode_ms=None,
-                        preprocess_ms=None,
-                        inference_ms=None,
-                        postprocess_ms=None,
-                        sample_total_ms=elapsed,
-                    )
-                    if model.get("capabilities", {}).get("timing_mode") == "staged":
-                        timings.update(context.timings)
-                    record.update(status="succeeded", prediction=prediction, timings_ms=timings)
-                except PluginError as exc:
-                    if exc.code == "CANCELLED":
-                        raise
-                    record["error"] = exc.as_dict()
-                    if exc.scope != "sample":
-                        raise
+                        if (
+                            sample.sample_id in context.image_sizes
+                            and prediction["image_size"] != context.image_sizes[sample.sample_id]
+                        ):
+                            raise PluginError(
+                                "结果尺寸与原图不一致",
+                                "INVALID_PREDICTION",
+                                "validate",
+                                "sample",
+                            )
+                        timings = dict(
+                            decode_ms=None,
+                            preprocess_ms=None,
+                            inference_ms=None,
+                            postprocess_ms=None,
+                            sample_total_ms=elapsed,
+                        )
+                        if model.get("capabilities", {}).get("timing_mode") == "staged":
+                            timings.update(context.timings)
+                        record.update(status="succeeded", prediction=prediction, timings_ms=timings)
+                    except PluginError as exc:
+                        if exc.code == "CANCELLED":
+                            raise
+                        record["error"] = exc.as_dict()
+                        if exc.scope != "sample":
+                            raise
                 # Keep only the small timing/index projection in memory.
                 # Persist before publishing the completed count. Forced cancellation
                 # must retain every sample already shown as completed in the UI.
                 with (directory / "results.jsonl").open("a", encoding="utf-8") as output:
+                    if "video_decode_ms" in record:
+                        record["timings_ms"]["video_decode_ms"] = record["video_decode_ms"]
                     output.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
                 records.append({k: record[k] for k in ("status", "sample_id", "timings_ms")})
                 failures += record["status"] != "succeeded"
@@ -219,6 +234,11 @@ def run(ident):
             retryable=False,
         )
     finally:
+        if frames is not None:
+            try:
+                frames.close()
+            except Exception as exc:
+                fatal = dict(code="INPUT_CHANGED", message=str(exc), phase="finalize")
         if plugin:
             try:
                 plugin.close()
@@ -244,6 +264,7 @@ def run(ident):
         "preprocess_ms",
         "inference_ms",
         "postprocess_ms",
+        *(("video_decode_ms",) if frame_source else ()),
     ):
         values = [r["timings_ms"][field] for r in success if r["timings_ms"].get(field) is not None]
         metrics["stages"][field] = (
@@ -260,7 +281,7 @@ def run(ident):
     preview_dir.mkdir(exist_ok=True)
     if records:
         progress(phase="artifacts", completed=len(records), failed=metrics["failed"])
-    for record in records:
+    for record in () if frame_source else records:
         if (directory / "cancel").exists():
             cancelled = True
             break
@@ -277,7 +298,9 @@ def run(ident):
     dependencies = {}
     verification_started = time.perf_counter_ns()
     try:
-        if any(digest(item["path"]) != item["sha256"] for item in config["inputs"]):
+        if not frame_source and any(
+            digest(item["path"]) != item["sha256"] for item in config["inputs"]
+        ):
             raise ValueError("测试期间输入文件发生变化")
     except Exception as exc:
         fatal = dict(
@@ -334,6 +357,17 @@ def run(ident):
         complete=not cancelled and fatal is None and len(records) == config["iterations"],
         fatal_error=fatal,
     )
+    if frame_source:
+        report["video"] = {k: v for k, v in config["video"].items() if k not in ("frames", "stamp")}
+        report["reused_frames"] = len(config["reuse"])
+        report["unique_inputs"] = config["iterations"]
+        report["processing_window"] = "Frame extraction, prediction and result bookkeeping"
+        report["input_cache"] = "One temporary PNG. Reused predictions excluded from latency."
+        metrics["throughput"] = (
+            sum(bool(r["timings_ms"]) for r in success) / (processing_wall / 1000)
+            if processing_wall
+            else 0
+        )
     publish(directory / "report.json", report)
     if (directory / "cancel").exists():
         cancelled = True

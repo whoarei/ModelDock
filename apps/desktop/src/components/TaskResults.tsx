@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   FileText,
@@ -12,9 +12,13 @@ import { Performance, number } from "../charts";
 import { Badge } from "./Status";
 import { terminal, stateLabel } from "../types";
 import { type useTask, pageSize } from "../hooks/useTask";
+import VirtualGallery, { waiting } from "./VirtualGallery";
+import { timecode } from "../types";
+import type { BatchImage, useBatchImages } from "../hooks/useBatchImages";
 import Viewer from "../Viewer";
 
 interface Props {
+  batch: ReturnType<typeof useBatchImages>;
   task: ReturnType<typeof useTask>;
   nodeId: string;
   perform: (name: string, action: () => Promise<unknown>) => Promise<void>;
@@ -22,6 +26,7 @@ interface Props {
 }
 export default function TaskResults({
   task,
+  batch,
   nodeId,
   perform,
   handleError,
@@ -37,15 +42,102 @@ export default function TaskResults({
     offset,
     setOffset,
   } = task;
+  const [pinned, setPinned] = useState<{
+    row: BatchImage;
+    url?: string | null;
+  }>();
+  const gallery = detail ? detail.mode === "batch" : batch.enabled;
+  const importing = gallery && !task.taskId;
+  const panel = useRef<HTMLDivElement>(null);
+  const matching = useMemo(
+    () =>
+      importing
+        ? !resultSearch && resultFilter === "all"
+          ? batch.images
+          : batch.images.filter((image) => {
+              const result =
+                batch.previews[image.sample_id]?.task?.results?.[0];
+              if (resultFilter !== "all" && result?.status !== resultFilter)
+                return false;
+              return (
+                !resultSearch ||
+                (
+                  image.filename +
+                  " " +
+                  JSON.stringify(result?.prediction ?? "")
+                )
+                  .toLowerCase()
+                  .includes(resultSearch.toLowerCase())
+              );
+            })
+        : [],
+    [importing, batch.images, batch.previews, resultFilter, resultSearch],
+  );
+  const taskRows: BatchImage[] = importing ? matching : detail?.results || [];
+  const count = importing
+    ? matching.length
+    : (detail?.matched ?? taskRows.length);
+  const selected =
+    taskRows.find((r) => r.sample_id === sampleId) ||
+    (gallery ? pinned?.row : undefined) ||
+    taskRows.find((r) => r.status === "succeeded") ||
+    (importing ? undefined : taskRows.find((r) => r.status !== "pending"));
+  useEffect(() => {
+    if (!gallery || !detail || !selected) return;
+    if (selected !== pinned?.row) {
+      setPinned({ row: selected });
+      setSampleId(selected.sample_id);
+    } else if (
+      selected.status === "pending" &&
+      Number(selected.sample_id) < detail.completed
+    ) {
+      let live = true;
+      api("task_detail", {
+        task_id: detail.id,
+        node_id: nodeId,
+        offset: Number(selected.sample_id),
+        limit: 1,
+      })
+        .then((t) => {
+          if (live && t.results?.[0]) setPinned({ row: t.results[0] });
+        })
+        .catch((e) => {
+          if (live) handleError(e);
+        });
+      return () => {
+        live = false;
+      };
+    }
+  }, [gallery, detail, selected]);
+  const preview = selected && batch.previews[selected.sample_id];
   const selectedRecord =
-    detail?.results?.find((r) => r.sample_id === sampleId) ||
-    detail?.results?.find((r) => r.status === "succeeded") ||
-    detail?.results?.[0] ||
-    null;
+    selected?.status === "pending"
+      ? (preview?.task?.results?.[0] ?? null)
+      : (selected ?? null);
+  const running = detail && !terminal.has(detail.state);
+  useEffect(() => {
+    setSampleId("");
+    setPinned(undefined);
+  }, [batch.images, batch.configuration]);
 
-  const taskRows = detail?.results || [];
+  useEffect(() => {
+    if (importing && batch.images.length && batch.inputNode === "local") {
+      panel.current
+        ?.querySelector(".image-grid")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [batch.images, importing, batch.inputNode]);
+
+  useEffect(() => {
+    if (gallery && sampleId && view === "preview") {
+      panel.current
+        ?.querySelector(".viewer-panel")
+        ?.scrollIntoView({ block: "nearest" });
+    }
+  }, [gallery, sampleId, view]);
+
   return (
-    <div className="workbench-results">
+    <div ref={panel} className="workbench-results">
       <div className="results-topline">
         <div className="tabs">
           <button
@@ -82,7 +174,9 @@ export default function TaskResults({
             )}
           </div>
         ) : (
-          <span className="muted">尚未开始测试</span>
+          <span className="muted">
+            {gallery ? "尚未开始批量测试" : "尚未开始测试"}
+          </span>
         )}
       </div>
       {detail && !terminal.has(detail.state) && (
@@ -113,8 +207,18 @@ export default function TaskResults({
       )}
       {view === "preview" ? (
         <Viewer
-          task={detail}
+          key={(preview?.task?.id || detail?.id || "") + selected?.sample_id}
+          task={preview?.task || detail}
           record={selectedRecord}
+          gallery={gallery}
+          thumbnail={pinned?.url}
+          filename={
+            selected?.timestamp_ms == null
+              ? selected?.filename
+              : timecode(selected.timestamp_ms)
+          }
+          pending={selected && waiting(selected, batch, !!running)}
+          error={preview?.error}
           nodeId={nodeId}
           onError={handleError}
         />
@@ -133,11 +237,9 @@ export default function TaskResults({
       <section className="panel result-table-panel">
         <div className="panel-title">
           <div className="title-with-icon">
-            <FileText size={17} />
-            <h3>样本结果</h3>
-            <span className="count-pill">
-              {detail?.matched ?? detail?.results?.length ?? 0}
-            </span>
+            {gallery ? <ImageIcon size={17} /> : <FileText size={17} />}
+            <h3>{gallery ? "图片列表" : "样本结果"}</h3>
+            <span className="count-pill">{count}</span>
           </div>
           <div className="export-actions">
             <button
@@ -164,7 +266,7 @@ export default function TaskResults({
         <div className="table-toolbar">
           <div className="search-field">
             <input
-              aria-label="搜索样本"
+              aria-label={gallery ? "搜索图片" : "搜索样本"}
               placeholder="搜索文件或预测类别…"
               value={resultSearch}
               onChange={(e) => setResultSearch(e.target.value)}
@@ -180,7 +282,7 @@ export default function TaskResults({
             <option value="failed">失败</option>
           </select>
         </div>
-        {detail && (detail.matched || 0) > pageSize && (
+        {!gallery && count > pageSize && (
           <div className="result-pages">
             <button
               className="button small-button"
@@ -193,12 +295,11 @@ export default function TaskResults({
               上一页
             </button>
             <span>
-              {offset + 1}–{Math.min(offset + pageSize, detail.matched || 0)} /{" "}
-              {detail.matched}
+              {offset + 1}–{Math.min(offset + pageSize, count)} / {count}
             </span>
             <button
               className="button small-button"
-              disabled={offset + pageSize >= (detail.matched || 0)}
+              disabled={offset + pageSize >= count}
               onClick={() => {
                 setOffset(offset + pageSize);
                 setSampleId("");
@@ -208,7 +309,20 @@ export default function TaskResults({
             </button>
           </div>
         )}
-        {taskRows.length ? (
+        {gallery && count > 0 ? (
+          <VirtualGallery
+            task={task}
+            batch={batch}
+            rows={taskRows}
+            count={count}
+            selected={selected}
+            onSelect={(row, url) => {
+              setSampleId(row.sample_id);
+              setPinned({ row, url });
+              setView("preview");
+            }}
+          />
+        ) : taskRows.length ? (
           <div className="table-scroll samples-scroll">
             <table>
               <thead>
@@ -279,11 +393,20 @@ export default function TaskResults({
           <div className="table-empty">
             <ImageIcon size={23} />
             <span>
-              {detail && !terminal.has(detail.state)
-                ? "正在执行测试，完成后汇总样本结果"
-                : resultSearch || resultFilter !== "all"
-                  ? "没有符合筛选条件的结果"
-                  : "运行测试后，样本结果将显示在这里"}
+              {gallery
+                ? batch.error ||
+                  (batch.loading || (task.taskId && !detail)
+                    ? "正在读取图片…"
+                    : resultSearch || resultFilter !== "all"
+                      ? "没有符合筛选条件的图片"
+                      : batch.configuration.video
+                        ? "选择视频后，在这里浏览采样帧"
+                        : "选择图片或目录后，缩略图将显示在这里")
+                : running
+                  ? "正在执行测试，完成后汇总样本结果"
+                  : resultSearch || resultFilter !== "all"
+                    ? "没有符合筛选条件的结果"
+                    : "运行测试后，样本结果将显示在这里"}
             </span>
           </div>
         )}

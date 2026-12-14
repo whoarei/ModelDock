@@ -25,7 +25,17 @@ export default function Viewer({
   record,
   nodeId,
   onError,
+  gallery,
+  thumbnail,
+  filename,
+  pending,
+  error,
 }: {
+  gallery?: boolean;
+  thumbnail?: string | null;
+  filename?: string;
+  pending?: string;
+  error?: string;
   task: Task | null;
   record: Result | null;
   nodeId: string;
@@ -49,6 +59,8 @@ export default function Viewer({
     title: string;
   } | null>(null);
   const prediction = record?.prediction;
+  const displayed =
+    image || (record?.status !== "failed" && !error ? thumbnail : null);
   const items = prediction?.detections || prediction?.top_k || [];
   const savedThreshold =
     prediction?.task === "detection"
@@ -72,7 +84,9 @@ export default function Viewer({
         .then((r) => {
           if (live) setImage(r.url);
         })
-        .catch(onError);
+        .catch((e) => {
+          if (live) onError(e);
+        });
     return () => {
       live = false;
     };
@@ -170,15 +184,15 @@ export default function Viewer({
           onPointerUp={() => setDrag(null)}
           onPointerCancel={() => setDrag(null)}
         >
-          {image && prediction ? (
+          {displayed ? (
             <div
               className="image-stage"
               style={{
                 transform: `translate(${offset.x}px,${offset.y}px) scale(${zoom})`,
               }}
             >
-              <img src={image} alt={record?.filename} />
-              {overlay && prediction.task === "detection" && (
+              <img src={displayed} alt={filename ?? record?.filename} />
+              {overlay && prediction?.task === "detection" && (
                 <svg
                   viewBox={`0 0 ${prediction.image_size.width} ${prediction.image_size.height}`}
                   preserveAspectRatio="xMidYMid meet"
@@ -238,12 +252,14 @@ export default function Viewer({
             </div>
           ) : (
             <div className="preview-empty">
-              {record?.status === "failed" ? (
+              {error || record?.status === "failed" ? (
                 <>
                   <AlertCircle size={34} />
                   <strong>这张图片未完成测试</strong>
-                  <p>{record.error?.message}</p>
+                  <p>{error || record?.error?.message}</p>
                 </>
+              ) : gallery && filename ? (
+                <strong>{filename}</strong>
               ) : (
                 <>
                   <div className="empty-illustration">
@@ -252,24 +268,37 @@ export default function Viewer({
                     <i />
                   </div>
                   <strong>
-                    {task ? "选择一个已完成的样本" : "等待你的第一个测试"}
+                    {gallery
+                      ? "选择图片查看预测结果"
+                      : task
+                        ? "选择一个已完成的样本"
+                        : "等待你的第一个测试"}
                   </strong>
                   <p>
-                    {task
-                      ? "测试完成后，点击下方结果查看图片与预测。"
-                      : "导入模型与图片，在这里查看模型的真实输出。"}
+                    {gallery
+                      ? "点击下方缩略图即可推理单张图片，也可以开始批量测试。"
+                      : task
+                        ? "测试完成后，点击下方结果查看图片与预测。"
+                        : "导入模型与图片，在这里查看模型的真实输出。"}
                   </p>
                   <span>分类结果 · 检测框 · 交互预览</span>
                 </>
               )}
             </div>
           )}
-          {image && (
+          {pending && (
+            <div className="preview-pending" role="status">
+              {pending}…
+            </div>
+          )}
+          {displayed && (
             <div className="image-filename">
-              {record?.filename}
-              <span>
-                {prediction?.image_size.width} × {prediction?.image_size.height}
-              </span>
+              {filename ?? record?.filename}
+              {prediction && (
+                <span>
+                  {prediction.image_size.width} × {prediction.image_size.height}
+                </span>
+              )}
             </div>
           )}
           <div
@@ -405,7 +434,11 @@ export default function Viewer({
                 ? "原图坐标 · 类别颜色固定"
                 : "置信度表示模型输出概率"}
               <span>
-                处理耗时 {number(record.timings_ms.sample_total_ms)} ms
+                {record.reused_from
+                  ? "已复用单帧结果"
+                  : "处理耗时 " +
+                    number(record.timings_ms.sample_total_ms) +
+                    " ms"}
               </span>
               {task &&
                 prediction.artifacts?.map((artifact) => (

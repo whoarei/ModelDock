@@ -27,6 +27,7 @@ def main():
             str(ROOT / "dist"),
         ],
         cwd=ROOT,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         env=env,
         check=True,
     )
@@ -48,7 +49,7 @@ def main():
                 subprocess.run(
                     ["uv", "lock", "--project", str(project_path.parent),
                      "--refresh-package", "modeldock-sdk", "--upgrade-package", "modeldock-sdk"],
-                    cwd=ROOT, check=True,
+                    cwd=ROOT, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
 
 

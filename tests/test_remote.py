@@ -139,6 +139,54 @@ def test_ssh_deploy_upload_and_disconnected_task(
         )
         assert finished["matched"] == 2 and finished["results"][0]["filename"] == "blue.png"
         assert finished["report"]["evaluation"]["top1"] == 1
+        thumbs = api("thumbnails", dict(query, sample_ids=["000001"]))
+        assert thumbs[0].startswith("data:image/jpeg;base64,")
+        remote_inputs = dict(node_id=node["id"], paths=[str(tmp_path / "remote-node" / "uploads")])
+        files = api("list_images", remote_inputs)
+        assert {item["filename"] for item in files} == {"red.png", "blue.png"}
+        assert api("thumbnails", dict(node_id=node["id"], paths=[files[0]["path"]]))[0]
+        if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+            from modeldock import store
+
+            clip = tmp_path / "small clip.mp4"
+            store.run_process(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=s=160x90:rate=5:duration=2",
+                    "-c:v",
+                    "mpeg4",
+                    str(clip),
+                ],
+                check=True,
+            )
+            video_args = dict(
+                node_id=node["id"], paths=[str(clip)], video={"method": "fps", "value": 1}
+            )
+            video_job = api(
+                "start_task",
+                dict(video_args, source="local", mode="batch", model_instance_id=net["id"]),
+            )
+            video_query = dict(node_id=node["id"], task_id=video_job["id"])
+            completed = wait_for(
+                lambda: api("task_detail", dict(video_query, limit=2)),
+                lambda t: t["state"] == "SUCCEEDED",
+                timeout=90,
+            )
+            assert completed["results"][1]["timestamp_ms"] == 1000
+            assert api("preview", dict(video_query, sample_id="000001"))["url"].startswith(
+                "data:image/png"
+            )
+            uploaded = next((tmp_path / "remote-node" / "uploads").rglob(clip.name))
+            indexed = api("video_info", dict(video_args, paths=[str(uploaded)]))
+            assert indexed["total"] == 10
+            assert api(
+                "video_thumbnails", dict(video_args, paths=[str(uploaded)], sample_ids=["000000"])
+            )[0]
         target = tmp_path / "remote-report.json"
         api("export", dict(query, destination=str(target)))
         import json

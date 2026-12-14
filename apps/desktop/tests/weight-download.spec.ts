@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import http from "node:http";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { runTool } from "../scripts/test-process.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,7 +9,7 @@ const root = path.resolve(import.meta.dirname, "../../..");
 const fixtures = path.join(root, "test-results/url-fixtures");
 let server: http.Server, base: string, bytes: Buffer;
 test.beforeAll(async () => {
-  execFileSync("uv", [
+  runTool("uv", [
     "run",
     "--project",
     root,

@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { runTool } from "./test-process.mjs";
 import fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import http from "node:http";
@@ -40,6 +41,7 @@ const environment = {
 };
 const start = (binary) =>
   spawn(binary, ["--inspect-webview=9222"], {
+    windowsHide: true,
     env: environment,
     stdio: "ignore",
   });
@@ -159,7 +161,7 @@ try {
       "test-results/upgrade-install/ModelDock/modeldock.exe",
     );
     const candidates = JSON.parse(
-      execFileSync(
+      runTool(
         "powershell.exe",
         [
           "-NoProfile",
@@ -189,7 +191,7 @@ try {
       }),
     );
     assert(running, "Installer did not automatically launch the updated app");
-    execFileSync("taskkill", ["/PID", String(running), "/T", "/F"], {
+    runTool("taskkill", ["/PID", String(running), "/T", "/F"], {
       stdio: "ignore",
     });
     app = start(installedBinary);
@@ -244,7 +246,7 @@ try {
   app.kill();
   server.close();
   try {
-    execFileSync("taskkill", ["/IM", "modeldock.exe", "/T", "/F"], {
+    runTool("taskkill", ["/IM", "modeldock.exe", "/T", "/F"], {
       stdio: "ignore",
     });
   } catch {}

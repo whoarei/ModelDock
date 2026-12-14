@@ -4,15 +4,20 @@
   "subtitle": "插件开发与模型接入约定",
   "documentId": "modeldock-python-plugin-protocol",
   "updated": "2026-12-14",
-  "version": "0.6 · SDK 0.1.3",
+  "version": "0.7 · SDK 0.1.4",
   "eyebrow": "插件作者参考 / 清单 · Python API · 结果协议",
-  "introHtml": "<p class=\"lead\">定义 Python 模型插件怎样被安装、加载和执行，以及如何向 ModelDock 返回可校验、可展示的结果。本机与 SSH 节点使用同一套接口。</p><div class=\"callout\"><strong>本文是插件协议的独立定义来源。</strong>仓库已提供 SDK/Worker 0.1.3（兼容 0.1.0 生命周期） 源码与随插件分发的 wheel；尚未发布独立 PyPI 包。当前实现范围见下表，后续扩展仍保留规划标识。系统调度见 <a href=\"technical-plan.html\">技术方案</a>，产品验收见 <a href=\"product-plan.html\">产品方案</a>。</div>",
+  "introHtml": "<p class=\"lead\">定义 Python 模型插件怎样被安装、加载和执行，以及如何向 ModelDock 返回可校验、可展示的结果。本机与 SSH 节点使用同一套接口。</p><div class=\"callout\"><strong>本文是插件协议的独立定义来源。</strong>仓库已提供 SDK/Worker 0.1.4 源码，兼容 0.1.0 生命周期。各插件继续使用已锁定的 wheel；尚未发布独立 PyPI 包。当前实现范围见下表，后续扩展仍保留规划标识。系统调度见 <a href=\"technical-plan.html\">技术方案</a>，产品验收见 <a href=\"product-plan.html\">产品方案</a>。</div>",
   "footer": "ModelDock · Python 插件协议草案 · 2026-12-14",
   "sections": [
     {
       "id": "scope",
       "title": "适用范围与责任边界",
       "html": "<p>协议面向使用 Python 接入图像分类与目标检测模型的插件作者。文中的“必须”表示拟定的接入要求，“可选”表示不影响基础接入的扩展能力；未稳定的扩展接口可通过版本化评审调整。</p>\n<div class=\"table-wrap\"><table><thead><tr><th scope=\"col\">主体</th><th scope=\"col\">负责内容</th></tr></thead><tbody><tr><td>插件</td><td>声明支持模型和依赖，实现模型加载、推理及前后处理，返回统一预测结果。</td></tr><tr><td>SDK / Worker</td><td>校验调用与结果、解析节点文件、提供上下文、计时、取消检查和产物写入。</td></tr><tr><td>应用与节点控制器</td><td>管理 uv 环境、SSH 与文件传输、任务队列、事件、报告与可视化。</td></tr></tbody></table></div>\n<p>插件不直接连接 SSH，不操作桌面控件，不自行安装依赖，也不向应用写入自定义控制消息。Python 虚拟环境用于依赖隔离；插件以节点用户权限执行，首版使用可信插件。</p>\n<p>一个节点上的一个插件对应一个启用环境。插件可以支持多个模型；同一支持模型可以导入多套权重，形成不同模型实例。运行任务选择某个节点上的实例部署记录。</p>"
+    },
+    {
+      "id": "video-frames",
+      "title": "视频采样帧与临时文件",
+      "html": "<p>SDK/Worker 0.1.4 的任务循环支持由控制器提供视频帧。视频解码在执行节点完成，沿用 <code>load → predict → close</code> 和已有的图片结果协议。控制器随应用提供这一循环，旧插件保留原有环境、权重和解码约定，无需更新清单或新增方法。</p><p>每次 <code>predict</code> 接收一张临时 RGB PNG。<code>sample.sha256</code> 对应该 PNG，<code>sample.sample_id</code> 是本次任务的采样序号。路径可能重复使用，插件应在本次调用内读取并关闭文件，按样本标识区分帧，不能依赖文件名缓存输入。推理结束或取消时平台回收临时文件。</p><p>帧号 <code>frame_index</code> 从零开始，<code>timestamp_ms</code> 为源视频中的显示时间。平台把这些字段和 <code>video_decode_ms</code> 记入样本记录。抽帧耗时包含解码等待与临时文件写入，单张图片的处理计时仍从调用预测开始。同配置下复用成功的单帧结果时标记 <code>reused_from</code>，跳过该帧的预测与计时。依赖独立产物的结果重新计算。</p><p>节点缺少 FFmpeg 或 FFprobe、视频索引无效时导入失败。任务中断或解码失败时保留已完成记录。历史预览依赖原视频，源文件缺失或内容已变化时仍可查看结构化结果和报告。</p>"
     },
     {
       "id": "weight-info",

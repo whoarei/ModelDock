@@ -3,7 +3,7 @@ import Models from "./pages/Models";
 import Plugins from "./pages/Plugins";
 import Nodes from "./pages/Nodes";
 import HistoryView from "./pages/HistoryView";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import WindowControls from "./components/WindowControls";
 import {
@@ -33,6 +33,8 @@ import {
 import { useNode } from "./hooks/useNode";
 import { useTask } from "./hooks/useTask";
 import { submitTask } from "./services/tasks";
+import VideoInput from "./components/VideoInput";
+import { useBatchImages } from "./hooks/useBatchImages";
 import { api, pickFiles } from "./api";
 import { number } from "./charts";
 import TaskResults from "./components/TaskResults";
@@ -40,7 +42,14 @@ import AppUpdates from "./AppUpdates";
 import WeightDownload from "./WeightDownload";
 import ModelChooser from "./ModelChooser";
 import { APP_VERSION } from "./updater";
-import type { Params, ModelSpec, Snapshot, Task, Node } from "./types";
+import type {
+  Sampling,
+  Params,
+  ModelSpec,
+  Snapshot,
+  Task,
+  Node,
+} from "./types";
 import { imageSize, importableModels, terminal } from "./types";
 import { useWeightInfo } from "./hooks/useWeightInfo";
 
@@ -184,6 +193,13 @@ export default function App() {
     [paths, setPaths] = useState<string[]>([]),
     [remotePaths, setRemotePaths] = useState(""),
     [inputSource, setSource] = useState("local"),
+    [videoInput, setVideoInput] = useState(false),
+    [videoPath, setVideoPath] = useState(""),
+    [sampling, setSampling] = useState<Sampling>({
+      method: "fps",
+      value: 1,
+      start: 0,
+    }),
     [annotations, setAnnotations] = useState(""),
     [mode, setMode] = useState("single"),
     [iterations, setIterations] = useState(100),
@@ -235,6 +251,7 @@ export default function App() {
     setSource("local");
     setPaths([]);
     setRemotePaths("");
+    setVideoPath("");
     setAnnotations("");
     setCompareIds([]);
     setComparison([]);
@@ -359,9 +376,7 @@ export default function App() {
     const files = await pickFiles({
       multiple: mode !== "single",
       directory,
-      extensions: directory
-        ? undefined
-        : ["png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff"],
+      extensions: ["png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff"],
     });
     if (files.length) setPaths(files);
   }
@@ -400,31 +415,73 @@ export default function App() {
       setModal(null);
     });
   }
-  async function startTask() {
+  const video = mode === "batch" && videoInput ? sampling : undefined;
+  const inputs = useMemo(
+    () =>
+      video
+        ? [videoPath.trim()].filter(Boolean)
+        : source === "remote"
+          ? remotePaths
+              .split("\n")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : paths,
+    [source, remotePaths, paths, video, videoPath],
+  );
+  const request = useMemo(
+    () => ({
+      node_id: nodeId,
+      model_instance_id: selectedModel,
+      paths: inputs,
+      video,
+      mode,
+      iterations,
+      warmup,
+      threads,
+      parameters: params,
+      source,
+    }),
+    [
+      nodeId,
+      selectedModel,
+      inputs,
+      video,
+      mode,
+      iterations,
+      warmup,
+      threads,
+      params,
+      source,
+    ],
+  );
+  const currentRequest = useRef(request);
+  currentRequest.current = request;
+  useEffect(() => {
+    setTaskId("");
+  }, [request]);
+  const batch = useBatchImages(request, taskQuery.taskId);
+
+  const videoInfo = batch.info ?? taskQuery.detail?.video;
+  const reusableFrames = Object.fromEntries(
+    Object.entries(batch.previews).flatMap(([id, p]) =>
+      p.task?.state === "SUCCEEDED" ? [[id, p.task.id]] : [],
+    ),
+  );
+  async function startTask(retest = false) {
     await perform("提交测试", async () => {
       const value = await submitTask({
+        ...request,
+        video: video && { ...video, sha256: videoInfo?.sha256 },
+        reuse: video && !retest ? reusableFrames : undefined,
         annotations_path:
           mode === "batch" &&
+          !video &&
           currentModel?.task === "classification" &&
           annotations
             ? annotations
             : undefined,
-        node_id: nodeId,
-        model_instance_id: selectedModel,
-        paths:
-          source === "remote"
-            ? remotePaths
-                .split("\n")
-                .map((s) => s.trim())
-                .filter(Boolean)
-            : paths,
-        mode,
-        iterations,
-        warmup,
-        threads,
-        parameters: params,
-        source,
       });
+      if (currentRequest.current !== request) return;
       setTaskId(value.id);
       setNotice("测试任务已提交");
     });
@@ -801,19 +858,59 @@ export default function App() {
                         ))}
                       </div>
                     </div>
+                    {mode === "batch" && (
+                      <div className="field">
+                        <span>输入类型</span>
+                        <div className="segmented">
+                          <button
+                            className={!video ? "selected" : ""}
+                            onClick={() => setVideoInput(false)}
+                          >
+                            图片
+                          </button>
+                          <button
+                            className={video ? "selected" : ""}
+                            onClick={() => setVideoInput(true)}
+                          >
+                            视频
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {nodeId !== "local" && (
                       <label className="field">
                         <span>输入来源</span>
                         <select
                           value={source}
-                          onChange={(e) => setSource(e.target.value)}
+                          onChange={(e) => {
+                            setSource(e.target.value);
+                            setVideoPath("");
+                          }}
                         >
-                          <option value="local">上传本机图片</option>
+                          <option value="local">
+                            {video ? "上传本机视频" : "上传本机图片"}
+                          </option>
                           <option value="remote">远端已有路径</option>
                         </select>
                       </label>
                     )}
-                    {source === "remote" ? (
+                    {video ? (
+                      <VideoInput
+                        path={videoPath}
+                        setPath={setVideoPath}
+                        options={video}
+                        setOptions={setSampling}
+                        info={videoInfo}
+                        count={
+                          batch.info
+                            ? batch.images.length
+                            : taskQuery.detail?.total
+                        }
+                        remote={source === "remote"}
+                        upload={nodeId !== "local" && source === "local"}
+                        onError={handleError}
+                      />
+                    ) : source === "remote" ? (
                       <label className="field">
                         <span>远端图片或目录 · 每行一个</span>
                         <textarea
@@ -875,6 +972,7 @@ export default function App() {
                       </>
                     )}
                     {mode === "batch" &&
+                      !video &&
                       currentModel?.task === "classification" && (
                         <div className="field">
                           <span>分类标注 · 可选</span>
@@ -973,19 +1071,31 @@ export default function App() {
                       disabled={
                         !!busy ||
                         !selectedModel ||
-                        (source === "local"
-                          ? !paths.length
-                          : !remotePaths.trim())
+                        !inputs.length ||
+                        (!!video && (!videoInfo || batch.loading))
                       }
-                      onClick={startTask}
+                      onClick={() => startTask()}
                     >
                       {busy === "提交测试" ? (
                         <Loader2 className="spin" size={17} />
                       ) : (
                         <Play size={17} />
                       )}
-                      开始测试
+                      {video && taskQuery.detail?.video
+                        ? "重新测试"
+                        : "开始测试"}
                     </button>
+                    {video &&
+                      Object.keys(reusableFrames).length > 0 &&
+                      batch.info && (
+                        <button
+                          className="button subtle wide"
+                          disabled={!!busy}
+                          onClick={() => startTask(true)}
+                        >
+                          重新测试全部帧
+                        </button>
+                      )}
                     <p className="config-note">
                       模型在所选节点运行，测试配置随结果保存。
                     </p>
@@ -994,6 +1104,7 @@ export default function App() {
                 <TaskResults
                   key={nodeId + taskQuery.taskId}
                   task={taskQuery}
+                  batch={batch}
                   nodeId={nodeId}
                   perform={perform}
                   handleError={handleError}
@@ -1676,7 +1787,7 @@ export default function App() {
                   <div>
                     <h3>运行与查看</h3>
                     <p>
-                      选择图片或目录，查看分类结果、检测框、耗时与导出报告。性能模式先预热，再执行正式测量。
+                      批量模式支持图片目录和视频。滚动浏览、点击缩略图推理，使用方向键切换。视频抽帧需要 FFmpeg 和 FFprobe，历史预览需保留原视频。
                     </p>
                   </div>
                 </div>

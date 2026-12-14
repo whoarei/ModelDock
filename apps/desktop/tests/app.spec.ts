@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { runTool } from "../scripts/test-process.mjs";
 import path from "node:path";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 const root = path.resolve(import.meta.dirname, "../../..");
 const fixtures = path.join(root, "test-results/browser-fixtures");
 
@@ -59,13 +59,64 @@ test("switching away from a slow node does not block local state or show stale e
   }
 });
 
+test("a directory scrolls virtually before any inference", async ({
+  page,
+}, testInfo) => {
+  const directory = testInfo.outputPath("images");
+  mkdirSync(directory, { recursive: true });
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  for (let i = 0; i < 51; i++)
+    writeFileSync(path.join(directory, i + ".png"), png);
+  writeFileSync(path.join(directory, "notes.txt"), "not an image");
+  let submissions = 0;
+  page.on("request", (req) => {
+    if (
+      req.url().endsWith("/api") &&
+      req.method() === "POST" &&
+      req.postDataJSON().command === "start_task"
+    )
+      submissions++;
+  });
+  await page.goto("/");
+  await expect(page.locator(".connecting")).toHaveCount(0);
+  await page.getByRole("button", { name: "批量", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "选择图片目录" }).click();
+  await (await chooser).setFiles(directory);
+  const grid = page.locator(".image-grid");
+  await expect(grid.locator("img").first()).toBeVisible();
+  await expect(page.locator(".count-pill").last()).toHaveText("51");
+  expect(await grid.locator(".image-tile").count()).toBeLessThan(51);
+  const firstName = await grid
+    .locator(".image-tile strong")
+    .first()
+    .innerText();
+  await grid.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await expect(grid.getByText(firstName, { exact: true })).toHaveCount(0);
+  await expect(grid.locator("img").last()).toBeVisible();
+  await page.getByLabel("搜索图片").fill("32.png");
+  await expect(page.locator(".image-tile")).toHaveText(["32.png未推理"]);
+  await page.getByLabel("搜索图片").fill("");
+  await page.getByLabel("移除图片").first().click();
+  await expect(page.locator(".result-table-panel .count-pill")).toHaveText(
+    "50",
+  );
+  await expect(page.getByRole("button", { name: "下一页" })).toHaveCount(0);
+  expect(submissions).toBe(0);
+});
+
 test("real ONNX workflow: environments, import, predictions, charts, filtering and exports", async ({
   page,
 }, testInfo) => {
   const suffix = Date.now().toString(36);
   const colorName = "颜色分类 · 集成测试 " + suffix;
   const detectionName = "检测协议 · 集成测试 " + suffix;
-  execFileSync("uv", [
+  runTool("uv", [
     "run",
     "--project",
     root,
@@ -164,6 +215,52 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
   ).setFiles(
     ["red.png", "blue.png", "broken.jpg"].map((n) => path.join(fixtures, n)),
   );
+  const tiles = page.locator(".image-tile");
+  await expect(page.getByRole("heading", { name: "图片列表" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "样本结果" })).toHaveCount(0);
+  await expect(tiles).toHaveCount(3);
+  await expect(tiles.filter({ hasText: "未推理" })).toHaveCount(3);
+  await expect(tiles.locator("img")).toHaveCount(2);
+  await expect(tiles.first().locator("img")).toHaveJSProperty(
+    "naturalWidth",
+    256,
+  );
+  const starts: string[][] = [];
+  page.on("request", (req) => {
+    if (!req.url().endsWith("/api") || req.method() !== "POST") return;
+    const { command, args } = req.postDataJSON();
+    if (command === "start_task" && args.mode === "single")
+      starts.push(args.paths.map((file: string) => path.basename(file)));
+  });
+  const red = tiles.filter({ hasText: "red.png" });
+  const blue = tiles.filter({ hasText: "blue.png" });
+  await red.dblclick();
+  await blue.click();
+  const selected = page.locator(".image-filename");
+  await expect(selected).toContainText("blue.png");
+  await expect(red.locator(".tile-caption")).toContainText("red");
+  await expect(blue.locator(".tile-caption")).toContainText("blue");
+  await expect(selected).toContainText("blue.png");
+  await page.getByLabel("搜索图片").fill("red.png");
+  await expect(tiles).toHaveCount(1);
+  await red.click();
+  await expect(selected).toContainText("red.png");
+  await expect(page.locator(".prediction-items strong").first()).toHaveText(
+    "red",
+  );
+  await page.getByLabel("搜索图片").fill("");
+  await expect(tiles).toHaveCount(3);
+  await expect(selected).toContainText("red.png");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: testInfo.outputPath("batch-preview.png"),
+    fullPage: true,
+  });
+  expect(starts).toEqual([["red.png"], ["blue.png"]]);
+  await page.getByLabel("Top-K 类别数").fill("1");
+  await expect(tiles.filter({ hasText: "未推理" })).toHaveCount(3);
+  await expect(page.locator(".prediction-items")).toHaveCount(0);
+  await page.getByLabel("Top-K 类别数").fill("2");
   const annotations = path.join(fixtures, "truth.csv");
   writeFileSync(
     annotations,
@@ -175,11 +272,15 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
   await expect(page.getByRole("button", { name: "truth.csv" })).toBeVisible();
   await page.getByRole("button", { name: "开始测试", exact: true }).click();
   await expect(page.getByText("部分失败", { exact: true })).toBeVisible();
-  await expect(page.locator(".samples-scroll tbody tr")).toHaveCount(3);
-  await page
-    .locator(".samples-scroll tbody tr")
-    .filter({ hasText: "blue.png" })
-    .click();
+  await expect(tiles).toHaveCount(3);
+  await page.getByLabel("结果状态").selectOption("failed");
+  await expect(tiles).toHaveCount(1);
+  await tiles.first().click();
+  await expect(page.getByText("这张图片未完成测试")).toBeVisible();
+  await page.getByLabel("结果状态").selectOption("all");
+  await blue.click();
+  await expect(selected).toContainText("blue.png");
+  expect(starts).toHaveLength(2);
   await expect(
     page.locator(".prediction-items").getByText("blue", { exact: true }),
   ).toBeVisible();
@@ -248,7 +349,8 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
   for (const name of [colorName, detectionName]) {
     const row = page
       .locator(".history-table tbody tr")
-      .filter({ hasText: name });
+      .filter({ hasText: name })
+      .filter({ hasText: name === colorName ? "批量" : "单图" });
     await expect(row).toHaveCount(1);
     await row.locator("input[type=checkbox]").check();
   }
@@ -260,6 +362,142 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     page.getByText("检测到测试条件不同，请结合配置差异解读结果。"),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("video frames scroll, seek, infer and restore through a real batch", async ({
+  page,
+  request,
+}, testInfo) => {
+  const call = async (command: string, args: Record<string, unknown> = {}) => {
+    const response = await (
+      await request.post("/api", { data: { command, args } })
+    ).json();
+    expect(response.ok, response.error?.message).toBeTruthy();
+    return response.data;
+  };
+  const classifier = (await call("state")).models.find(
+    (model: { plugin_id: string; state: string }) =>
+      model.plugin_id === "efficientnet" && model.state === "ready",
+  );
+  let modelId = classifier?.id;
+  if (!modelId) {
+    runTool("uv", [
+      "run",
+      "--project",
+      root,
+      "python",
+      path.join(root, "scripts/create_fixtures.py"),
+      fixtures,
+    ]);
+    await call("install_plugin", {
+      plugin_id: "efficientnet",
+      profile_id: "onnx-cpu",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await call("state")).installations.find(
+            (i: { id: string }) => i.id === "efficientnet",
+          )?.state,
+        { timeout: 240000 },
+      )
+      .toBe("ready");
+    modelId = (
+      await call("create_model", {
+        plugin_id: "efficientnet",
+        model_id: "efficientnet_b0",
+        name: "视频分类",
+        weight_path: path.join(fixtures, "color-classifier.onnx"),
+        parameters: { top_k: 2 },
+      })
+    ).id;
+  }
+  const clip = testInfo.outputPath("视频.mp4");
+  mkdirSync(path.dirname(clip), { recursive: true });
+  runTool("ffmpeg", [
+    "-loglevel",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=s=320x180:rate=10:duration=8",
+    "-c:v",
+    "mpeg4",
+    "-y",
+    clip,
+  ]);
+  await page.goto("/");
+  await expect(page.locator(".connecting")).toHaveCount(0);
+  const model = page.getByLabel("模型实例", { exact: true });
+  await model.selectOption(modelId);
+  await page.getByRole("button", { name: "批量", exact: true }).click();
+  await page.getByRole("button", { name: "视频", exact: true }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /选择视频文件/ }).click();
+  await (await chooser).setFiles(clip);
+  await expect(page.locator(".video-info")).toContainText("已选 8 帧");
+  await page.getByLabel("抽帧方式").selectOption("all");
+  await expect(page.locator(".video-info")).toContainText("已选 80 帧");
+  const grid = page.locator(".image-grid");
+  await expect(grid.locator("img").first()).toHaveJSProperty(
+    "naturalWidth",
+    256,
+  );
+  expect(await grid.locator("button").count()).toBeLessThan(40);
+  const seek = page.getByLabel("跳转时间");
+  await seek.fill("00:06.5");
+  await seek.press("Enter");
+  await expect(page.locator(".image-filename")).toContainText("00:06.500");
+  await expect(page.locator(".prediction-items strong").first()).toBeVisible();
+  await grid.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(grid.locator(".image-tile").first()).toContainText("00:00.000");
+  await expect(page.locator(".image-filename")).toContainText("00:06.500");
+  await page.getByRole("button", { name: "定位当前图片" }).click();
+  await expect(grid.locator('[aria-pressed="true"]')).toContainText(
+    "00:06.500",
+  );
+  await grid.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.locator(".image-filename")).toContainText("00:06.600");
+  await expect(
+    grid.locator('[aria-pressed="true"] .tile-caption'),
+  ).toContainText("ms");
+  await page.getByRole("button", { name: "开始测试", exact: true }).click();
+  await expect(page.locator(".task-actions")).toContainText("已完成", {
+    timeout: 90000,
+  });
+  await seek.fill("6.5");
+  await seek.press("Enter");
+  await expect(grid.locator('[aria-pressed="true"]')).toContainText("已复用");
+  await expect(page.locator(".image-filename")).toContainText("00:06.500");
+  await expect(page.locator(".image-stage img")).toHaveJSProperty(
+    "naturalWidth",
+    320,
+  );
+  await expect(page.getByRole("button", { name: "下一页" })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({
+    path: testInfo.outputPath("video-gallery.png"),
+    fullPage: true,
+  });
+  await grid.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(grid.locator(".image-tile").first()).toContainText("00:00.000");
+  await expect(page.locator(".image-filename")).toContainText("00:06.500");
+  await page.getByRole("button", { name: "测试记录", exact: true }).click();
+  await page
+    .locator(".history-table tbody tr")
+    .first()
+    .getByRole("button", { name: "查看" })
+    .click();
+  await expect(grid.locator(".image-tile").first()).toContainText("00:00.000");
+  await expect(page.locator(".image-stage img")).toHaveJSProperty(
+    "naturalWidth",
+    320,
+  );
 });
 
 test("remote inputs reset on node changes, terminal pages stop polling", async ({
@@ -378,4 +616,82 @@ test("ambiguous SSH retries query the original task ID before resubmitting", asy
   await expect(page.locator(".workbench-results")).toBeVisible();
   expect(ids).toHaveLength(1);
   expect(ids[0]).toMatch(/^[a-f0-9]{32}$/);
+});
+
+test("rapid scrolling over 18,000 frames only requests the settled viewport", async ({
+  page,
+}) => {
+  const windows: string[][] = [];
+  await page.route("**/api", async (route) => {
+    const { command, args } = route.request().postDataJSON();
+    if (command === "video_info")
+      return route.fulfill({
+        json: {
+          ok: true,
+          data: {
+            name: "large.mp4",
+            width: 1920,
+            height: 1080,
+            duration_us: 600000000,
+            total: 18000,
+            fps: 30,
+            sha256: "mock",
+            options: args.video,
+            frames: Array.from({ length: 18000 }, (_, i) => [
+              i,
+              Math.round((i * 1e6) / 30),
+            ]),
+          },
+        },
+      });
+    if (command === "video_thumbnails") {
+      windows.push(args.sample_ids);
+      return route.fulfill({
+        json: { ok: true, data: args.sample_ids.map(() => null) },
+      });
+    }
+    return route.continue();
+  });
+  await page.goto("/");
+  await expect(page.locator(".connecting")).toHaveCount(0);
+  await page.getByRole("button", { name: "批量", exact: true }).click();
+  await page.getByRole("button", { name: "视频", exact: true }).click();
+  await page.getByLabel("抽帧方式").selectOption("all");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /选择视频文件/ }).click();
+  await (
+    await chooser
+  ).setFiles({
+    name: "large.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("stub"),
+  });
+  await expect.poll(() => windows.length).toBe(1);
+  const grid = page.locator(".image-grid");
+  const before = await grid.locator(".image-tile").count();
+  expect(before).toBeLessThanOrEqual(50);
+  await grid.evaluate(async (el) => {
+    for (const value of [0.3, 0.45, 0.65, 0.85, 1]) {
+      el.scrollTop = el.scrollHeight * value;
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  await expect(grid.locator(".image-tile").last()).toContainText("09:59.967");
+  await expect.poll(() => windows.length).toBe(2);
+  expect(windows[1].at(-1)).toBe("017999");
+  expect(windows[1].length).toBeLessThanOrEqual(50);
+  await grid.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(grid.locator(".image-tile").first()).toContainText("00:00.000");
+  await page.waitForTimeout(250);
+  expect(windows).toHaveLength(2);
+  await grid.dispatchEvent("wheel", { ctrlKey: true, deltaY: -120 });
+  await expect
+    .poll(() => grid.locator(".image-tile").count())
+    .toBeLessThanOrEqual(before);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(390);
 });

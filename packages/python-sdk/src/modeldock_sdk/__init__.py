@@ -1,9 +1,9 @@
-"""Public Python plugin API, version 0.1.3."""
+"""Public Python plugin API, version 0.1.4."""
 
 from .core import Context, PluginError, Sample, StagedPlugin, validate_prediction
 from .metadata import validate_model_metadata
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 __all__ = [
     "Context",
     "PluginError",

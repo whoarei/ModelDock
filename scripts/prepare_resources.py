@@ -46,6 +46,7 @@ def main():
                 "x86_64-pc-windows-msvc",
             ],
             capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             text=True,
             encoding="utf-8",
             timeout=600,

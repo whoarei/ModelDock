@@ -15,24 +15,22 @@ async function submit(
   const hash = Array.from(new Uint8Array(bytes), (v) =>
     v.toString(16).padStart(2, "0"),
   ).join("");
-  const key = "modeldock:pending:" + node;
+  // Several thumbnails can be submitted on the same node at once.
+  const key = "modeldock:pending:" + node + ":" + hash;
   let saved = pending.get(key);
   try {
     saved = localStorage.getItem(key) ?? saved;
   } catch {
     /* storage unavailable */
   }
-  const previous = saved?.startsWith(hash + ":")
-    ? saved.slice(hash.length + 1)
-    : undefined;
-  const id = previous || crypto.randomUUID().replaceAll("-", "");
-  pending.set(key, hash + ":" + id);
+  const id = saved || crypto.randomUUID().replaceAll("-", "");
+  pending.set(key, id);
   try {
-    localStorage.setItem(key, hash + ":" + id);
+    localStorage.setItem(key, id);
   } catch {
     /* in-memory fallback */
   }
-  const task = previous
+  const task = saved
     ? await api("task_detail", { node_id: node, task_id: id, limit: 0 }).catch(
         () => send(id),
       )
@@ -50,8 +48,12 @@ export function submitTask(request: StartRequest) {
     api("start_task", { ...request, task_id: id }),
   );
 }
-export function retryTask(node_id: string, task_id: string) {
-  return submit(node_id, { task_id }, (id) =>
-    api("retry_task", { node_id, task_id, new_task_id: id }),
+export function retryTask(
+  node_id: string,
+  task_id: string,
+  sample_id?: string,
+) {
+  return submit(node_id, { task_id, sample_id }, (id) =>
+    api("retry_task", { node_id, task_id, sample_id, new_task_id: id }),
   );
 }

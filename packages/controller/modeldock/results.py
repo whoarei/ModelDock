@@ -89,7 +89,7 @@ def summarize(directory, report):
         )
 
 
-def details(ident, *, limit=None, offset=0, search="", status="all"):
+def details(ident, *, limit=None, offset=0, search="", status="all", include_pending=False):
     value = store.job(ident)
     if limit is not None and (type(limit) is not int or not 0 <= limit <= 100):
         raise ValueError("分页大小应为 0–100")
@@ -98,11 +98,13 @@ def details(ident, *, limit=None, offset=0, search="", status="all"):
     directory = store.root() / "jobs" / ident
     records = []
     match_count = 0
+    processed = 0
     timings = []
     index = directory / "index.json"
     if limit != 0 and limit is not None and index.is_file() and not search:
         summary = json.loads(index.read_text(encoding="utf-8"))
         timings = [ms for _, _, ms in summary if ms is not None]
+        processed = len(summary)
         positions = [pos for pos, st, _ in summary if status in ("all", st)]
         match_count = len(positions)
         if positions:
@@ -112,6 +114,7 @@ def details(ident, *, limit=None, offset=0, search="", status="all"):
                     records.append(json.loads(stream.readline()))
     elif limit != 0:
         for row in rows(directory):
+            processed += 1
             ms = row.get("timings_ms", {}).get("sample_total_ms")
             if ms is not None:
                 timings.append(ms)
@@ -139,6 +142,49 @@ def details(ident, *, limit=None, offset=0, search="", status="all"):
                 # remaining predictions every time the visible page refreshes.
                 match_count = max(match_count, value.get("completed", 0))
                 break
+    # Workers append one record per input in order. Keep the remaining slots
+    # visible only in the workbench, never in metrics, exports or stored rows.
+    if (
+        include_pending
+        and limit
+        and status == "all"
+        and value.get("mode") == "batch"
+        and processed < value["total"]
+    ):
+        if not search:
+            match_count = value["total"]
+        config = directory / "task.json"
+        if (search or len(records) < limit) and config.is_file():
+            from .video import describe
+
+            manifest = json.loads(config.read_text(encoding="utf-8"))
+            video = manifest.get("video")
+            paths = manifest["paths"]
+
+            def fields(i):
+                return describe(video, i) if video else dict(filename=Path(paths[i]).name)
+
+            indices = range(processed, value["total"])
+            if search:
+                matches = [
+                    i for i in indices if search.casefold() in fields(i)["filename"].casefold()
+                ]
+                start = max(0, offset - match_count)
+                match_count += len(matches)
+                page = matches[start : start + limit - len(records)]
+            else:
+                start = max(offset, processed)
+                page = range(start, min(offset + limit, value["total"]))
+            for index in page:
+                records.append(
+                    dict(
+                        sample_id=f"{index:06d}",
+                        **fields(index),
+                        status="pending",
+                        prediction=None,
+                        timings_ms={},
+                    )
+                )
     value["results"] = records
     if limit is not None:
         value.update(matched=match_count, offset=offset, timing_series=timings)
@@ -173,10 +219,16 @@ def write_export(ident, format, output):
     elif format == "csv":
         output.write("\ufeff")
         writer = csv.writer(output)
+        extra = (
+            ["video_file", "frame_index", "timestamp_ms", "video_decode_ms", "reused_from"]
+            if summary.get("video")
+            else []
+        )
         writer.writerow(
             [
                 "sample_id",
                 "filename",
+                *extra,
                 "status",
                 "sample_total_ms",
                 "inference_ms",
@@ -190,6 +242,7 @@ def write_export(ident, format, output):
                 [
                     row["sample_id"],
                     row.get("filename"),
+                    *(row.get(k) for k in extra),
                     row["status"],
                     times.get("sample_total_ms"),
                     times.get("inference_ms"),

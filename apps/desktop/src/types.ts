@@ -123,7 +123,42 @@ export interface Prediction {
   top_k?: PredictionItem[];
   detections?: PredictionItem[];
 }
+export type Sampling = {
+  method: "fps" | "stride" | "uniform" | "all";
+  value: number;
+  start: number;
+  end?: number;
+  sha256?: string;
+  sample?: string;
+};
+export interface VideoInfo {
+  name: string;
+  duration_us: number;
+  fps: number;
+  width: number;
+  height: number;
+  total: number;
+  sha256: string;
+  options: Sampling;
+}
+export function timecode(ms: number) {
+  const timestamp = Math.round(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(timestamp / 3600000);
+  return (
+    (h ? pad(h) + ":" : "") +
+    pad(Math.floor(timestamp / 60000) % 60) +
+    ":" +
+    pad(Math.floor(timestamp / 1000) % 60) +
+    "." +
+    String(timestamp % 1000).padStart(3, "0")
+  );
+}
 export interface Result {
+  timestamp_ms?: number;
+  frame_index?: number;
+  video_file?: string;
+  reused_from?: string;
   sample_id: string;
   filename: string;
   status: string;
@@ -132,6 +167,7 @@ export interface Result {
   timings_ms: Record<string, number | null>;
 }
 export interface Task {
+  video?: VideoInfo;
   id: string;
   state: string;
   mode: string;

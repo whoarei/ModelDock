@@ -1,3 +1,8 @@
+# Windows 测试
+
+- 测试默认在后台无窗口运行，避免弹出终端、黑框或抢占焦点。通过 PowerShell 7 的 `scripts/run-hidden.ps1` 启动测试命令，浏览器使用 headless 模式。除非用户明确要求，勿启动会显示桌面窗口的交互测试。
+- 新增子进程时，Python 使用 `store.run_process` 或 `CREATE_NO_WINDOW`，Node 使用 `windowsHide: true`。仅重定向输出不能保证隐藏控制台。
+
 # 插件接口维护
 
 - `docs/sources/python-plugin-protocol.json` 是插件契约的可编辑来源，`docs/python-plugin-protocol.html` 是对应的离线说明。新增插件或扩展能力时，同步维护这份文档，使用 `docs/development.md` 指定的 rtd-html-docs 渲染器重建并验证。

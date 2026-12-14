@@ -8,6 +8,7 @@ export default defineConfig({
   expect: { timeout: 30000 },
   reporter: "list",
   use: {
+    headless: true,
     actionTimeout: 30000,
     baseURL: "http://127.0.0.1:1420",
     viewport: { width: 1440, height: 1000 },

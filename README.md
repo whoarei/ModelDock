@@ -22,7 +22,9 @@ ModelDock 是一款插件化的 Windows 桌面模型测试工具，支持在本�
 
 Windows x64 上的 EfficientNet、YOLO 和 ResNet ONNX 插件可选择 CPU 或 DirectML GPU，Linux SSH 与 timm 使用 CPU，均为 batch=1。切换运行方案后，在模型管理中重新验证实例。
 
-批量分类支持导入 UTF-8 标注 CSV，表头为 `filename,class_id`。输入图片文件名须唯一，类别编号从 0 开始，与模型类别文件逐行对应。性能分析和 JSON 报告展示成功样本的 Top-1、Top-K 命中率及排除数。暂不支持视频和检测 mAP。
+批量分类支持导入 UTF-8 标注 CSV，表头为 `filename,class_id`。输入图片文件名须唯一，类别编号从 0 开始，与模型类别文件逐行对应。性能分析和 JSON 报告展示成功样本的 Top-1、Top-K 命中率及排除数。暂不支持检测 mAP。
+
+批量测试支持视频采样推理。读取视频的机器需安装 FFmpeg 和 FFprobe 并加入 PATH。默认每秒抽 1 帧，也可指定帧间隔、均匀抽取或逐帧处理。滚动浏览缩略图，点击单帧即可推理，开始批量测试时复用同配置的有效结果。历史预览需保留原视频。[使用与存储说明](docs/development.md#批量图片与视频)
 
 ## 主要功能截图
 

@@ -336,7 +336,9 @@ def spawn_controller(*args):
             stdout=stream,
             stderr=stream,
             start_new_session=sys.platform != "win32",
-            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS)
+            # A detached venv launcher can re-open a console for its Python child.
+            # Keep the process group separate and give it a windowless console.
+            creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
             if sys.platform == "win32"
             else 0,
         )

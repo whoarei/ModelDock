@@ -32,6 +32,7 @@ export function useTask(nodeId: string, onError: (error: unknown) => void) {
           limit: pageSize,
           status: resultFilter,
           search: resultSearch,
+          include_pending: true,
         });
         if (!live) return;
         setDetail(t);

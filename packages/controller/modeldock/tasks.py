@@ -170,6 +170,26 @@ def revalidate(ident):
     return validate_model(instance, plugin, installation)
 
 
+def image_paths(paths):
+    files = []
+    for value in paths:
+        path = Path(value).resolve()
+        if path.is_dir():
+            files.extend(
+                p
+                for p in sorted(path.rglob("*"))
+                if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES
+            )
+        elif path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
+            files.append(path)
+        else:
+            raise ValueError("图片或目录不存在，或图片格式不支持")
+    files = list(dict.fromkeys(str(p) for p in files))
+    if not files or len(files) > 10000:
+        raise ValueError("请选择 1 至 10000 张图片")
+    return files
+
+
 def start(args, *, expected_inputs=None, ground_truth=None):
     instance = store.get("model", args["model_instance_id"])
     if not instance or instance["state"] != "ready":
@@ -187,30 +207,26 @@ def start(args, *, expected_inputs=None, ground_truth=None):
         or instance.get("plugin_digest") != plugin["digest"]
     ):
         raise ValueError("模型验证已过期，请在模型管理中重新验证")
-    files = []
-    for value in args.get("paths", []):
-        path = Path(value).resolve()
-        if path.is_dir():
-            files.extend(
-                p
-                for p in sorted(path.rglob("*"))
-                if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES
-            )
-        elif path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES:
-            files.append(path)
-        else:
-            raise ValueError("图片或目录不存在，或图片格式不支持")
-    files = list(dict.fromkeys(str(p) for p in files))
-    if not files or len(files) > 10000:
-        raise ValueError("请选择 1 至 10000 张图片")
+    video = None
+    if args.get("video") is not None:
+        from .video import plan, source
+
+        path = source(args["paths"])
+        files = [str(path)]
+        video = plan(path, args["video"])
+        if args.get("mode") == "benchmark" or args.get("annotations_path"):
+            raise ValueError("视频不支持性能循环或图片标注")
+    else:
+        files = image_paths(args.get("paths", []))
     mode = args.get("mode", "batch")
     if mode not in ("single", "batch", "benchmark"):
         raise ValueError("不支持的测试模式")
-    if mode == "single" and len(files) != 1:
+    count = len(video["frames"]) if video else len(files)
+    if mode == "single" and count != 1:
         raise ValueError("单图模式只能选择一张图片")
-    iterations = int(args.get("iterations", 100)) if mode == "benchmark" else len(files)
+    iterations = int(args.get("iterations", 100)) if mode == "benchmark" else count
     warmup = int(args.get("warmup", 10)) if mode == "benchmark" else 0
-    if not 1 <= iterations <= 10000 or not 0 <= warmup <= 10000:
+    if not video and (not 1 <= iterations <= 10000 or not 0 <= warmup <= 10000):
         raise ValueError("执行次数应为 1–10000，预热次数应为 0–10000")
     threads = int(args.get("threads", 1))
     if not 1 <= threads <= 64:
@@ -233,7 +249,7 @@ def start(args, *, expected_inputs=None, ground_truth=None):
     if supported.get("extensions", {}).get("modeldock", {}).get("weight_info") == "1":
         info = instance["validation"]["extensions"]["modeldock"]["weight_info"]
         model_configuration["input_size"] = info["input_size"]
-    inputs = [dict(path=path, sha256=store.digest(path)) for path in files]
+    inputs = [dict(path=p, sha256=video["sha256"] if video else store.digest(p)) for p in files]
     if expected_inputs is not None and inputs != expected_inputs:
         raise ValueError("输入文件已变化，无法按原配置重测")
     config = dict(
@@ -254,6 +270,14 @@ def start(args, *, expected_inputs=None, ground_truth=None):
         parameters=args.get("parameters", {}),
         timeout_seconds=min(max(int(args.get("timeout_seconds", 3600)), 10), 86400),
     )
+    if video:
+        from .video import reusable
+
+        config["video"] = video
+        config["input_manifest_digest"] = hashlib.sha256(
+            json.dumps([inputs, video["frames"]]).encode()
+        ).hexdigest()
+        config["reuse"] = reusable(config, args.get("reuse", {}))
     if args.get("annotations_path"):
         ground_truth = results.annotations(args["annotations_path"], files, instance, mode)
     if ground_truth:
@@ -289,6 +313,8 @@ def start(args, *, expected_inputs=None, ground_truth=None):
         retry_of=args.get("retry_of"),
         node_id=os.environ.get("MODELDOCK_NODE_ID", "local"),
     )
+    if video:
+        value["video"] = {k: v for k, v in video.items() if k not in ("frames", "stamp")}
     try:
         store.new_job(value)
     except sqlite3.IntegrityError:
@@ -315,7 +341,7 @@ def start(args, *, expected_inputs=None, ground_truth=None):
     return value
 
 
-def retry(ident, task_id=None):
+def retry(ident, task_id=None, sample_id=None):
     original = store.job(ident)
     if original["state"] not in store.TERMINAL:
         raise ValueError("任务尚未结束")
@@ -327,6 +353,26 @@ def retry(ident, task_id=None):
         raise ValueError("原模型实例已删除，请重新导入")
     if not config.get("inputs"):
         raise ValueError("原任务缺少输入快照，请新建测试")
+    if sample_id is not None:
+        # A stopped batch may still have unprocessed images. Reuse its exact
+        # settings and input digest, without evaluating the whole annotation CSV.
+        if (
+            config["mode"] != "batch"
+            or not isinstance(sample_id, str)
+            or len(sample_id) != 6
+            or not sample_id.isdecimal()
+        ):
+            raise ValueError("批量图片标识无效")
+        index = int(sample_id)
+        if config.get("video"):
+            config["video"]["options"]["sample"] = sample_id
+        else:
+            if index >= len(config["inputs"]):
+                raise ValueError("批量图片标识无效")
+            config["inputs"] = [config["inputs"][index]]
+            config["paths"] = [config["paths"][index]]
+        config["mode"] = "single"
+        config.pop("ground_truth", None)
     return start(
         dict(
             model_instance_id=original["model_id"],
@@ -338,6 +384,7 @@ def retry(ident, task_id=None):
             parameters=config["parameters"],
             timeout_seconds=config["timeout_seconds"],
             retry_of=ident,
+            video=config.get("video", {}).get("options"),
             task_id=task_id,
         ),
         expected_inputs=config["inputs"],
@@ -381,7 +428,11 @@ def supervise(ident):
             if (directory / "cancel").exists():
                 store.update_job(ident, state="CANCELLED", finished_at=time.time())
                 return
-            if store.digest(item["path"]) != item["sha256"]:
+            if config.get("video"):
+                from .video import verify
+
+                verify(Path(item["path"]), config["video"])
+            elif store.digest(item["path"]) != item["sha256"]:
                 raise ValueError("输入文件已变化，任务已停止")
         env = store.child_environment()
         with (directory / "worker.log").open("wb") as output:
@@ -446,6 +497,8 @@ def supervise(ident):
         if process and process.poll() is None:
             terminate(process)
         store.update_job(ident, state="FAILED", error=str(exc), finished_at=time.time())
+    finally:
+        (directory / "video-frame.png").unlink(missing_ok=True)
 
 
 def terminate(process):

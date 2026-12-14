@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
+import { runTool } from "../scripts/test-process.mjs";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -73,7 +73,7 @@ test("timm official weights download, ImageNet labels and actual inference", asy
   const python = state.data.installations.find(
     (i: { id: string }) => i.id === "timm",
   ).python;
-  execFileSync("uv", [
+  runTool("uv", [
     "run",
     "--project",
     root,
@@ -95,7 +95,7 @@ test("timm official weights download, ImageNet labels and actual inference", asy
   await expect(page.locator(".model-mini")).toContainText(modelName);
   await expect(page.locator(".model-mini")).toContainText("PyTorch");
   await expect(page.locator(".model-mini")).not.toContainText("ONNX");
-  execFileSync(python, [
+  runTool(python, [
     path.join(root, "scripts/create_timm_fixtures.py"),
     fixtures,
   ]);
@@ -118,7 +118,7 @@ test("timm imports a custom tensor checkpoint with its class count", async ({
   const python = state.data.installations.find(
     (i: { id: string }) => i.id === "timm",
   ).python;
-  execFileSync(python, [
+  runTool(python, [
     path.join(root, "scripts/create_timm_fixtures.py"),
     fixtures,
   ]);
@@ -141,7 +141,7 @@ test("timm imports a custom tensor checkpoint with its class count", async ({
     .click();
   const chooser = page.waitForEvent("filechooser");
   await page.locator(".upload-zone").click();
-  execFileSync("uv", [
+  runTool("uv", [
     "run",
     "--project",
     root,

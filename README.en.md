@@ -22,7 +22,9 @@ ModelDock is a plugin-based Windows desktop tool for testing models locally or o
 
 On Windows x64, EfficientNet, YOLO and ResNet ONNX plugins offer CPU and DirectML GPU profiles. Linux SSH nodes and timm use CPU. All profiles use batch size 1. Revalidate instances after switching profiles.
 
-Batch classification accepts a UTF-8 CSV headed `filename,class_id`. Match each unique input filename to a zero-based class index from the model labels. Performance and JSON reports show Top-1 and Top-K accuracy on successful samples and the number excluded. Video and detection mAP are not supported.
+Batch classification accepts a UTF-8 CSV headed `filename,class_id`. Match each unique input filename to a zero-based class index from the model labels. Performance and JSON reports show Top-1 and Top-K accuracy on successful samples and the number excluded. Detection mAP is not supported.
+
+Batch mode accepts a video file when FFmpeg and FFprobe are on PATH on the machines that read the video. Sample by time, frame interval, uniform count or every frame. Scroll through thumbnails and click to infer a frame. Compatible single-frame results are reused in batch runs. Keep the original video for history previews.
 
 ## Screenshots
 

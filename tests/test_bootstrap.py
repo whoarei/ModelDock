@@ -12,10 +12,23 @@ def test_parallel_first_requests_initialize_one_complete_plugin_release(tmp_path
     monkeypatch.setenv("MODELDOCK_DATA_DIR", str(directory))
     environment = os.environ.copy()
     environment["PYTHONUTF8"] = "1"
-    code = "import sys,json;sys.stdin.readline();from modeldock.cli import api;v=api('state',{});print(json.dumps([p['id'] for p in v['plugins']]))"
+    code = """
+import json, sys
+if sys.platform == "win32":
+    import ctypes
+    console = ctypes.windll.kernel32.GetConsoleWindow
+    console.restype = ctypes.c_void_p
+    hwnd = console()
+    assert not hwnd or not ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(hwnd))
+sys.stdin.readline()
+from modeldock.cli import api
+v = api("state", {})
+print(json.dumps([p["id"] for p in v["plugins"]]))
+"""
     children = [
         subprocess.Popen(
             [sys.executable, "-c", code],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             env=environment,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

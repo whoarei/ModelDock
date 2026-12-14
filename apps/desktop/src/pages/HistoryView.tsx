@@ -84,11 +84,15 @@ export default function HistoryView({
                     </small>
                   </td>
                   <td>
-                    {task.mode === "benchmark"
-                      ? "性能"
-                      : task.mode === "single"
-                        ? "单图"
-                        : "批量"}
+                    {task.video
+                      ? task.mode === "single"
+                        ? "视频单帧"
+                        : "视频批量"
+                      : task.mode === "benchmark"
+                        ? "性能"
+                        : task.mode === "single"
+                          ? "单图"
+                          : "批量"}
                   </td>
                   <td>
                     {task.completed} / {task.total}

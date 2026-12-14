@@ -12,8 +12,8 @@ export function SparkChart({
   unit?: string;
 }) {
   if (!values.length) return <div className="chart-empty">暂无可绘制数据</div>;
-  const min = Math.min(...values),
-    max = Math.max(...values),
+  const min = values.reduce((a, b) => Math.min(a, b), Infinity),
+    max = values.reduce((a, b) => Math.max(a, b), -Infinity),
     range = max - min || Math.max(max * 0.1, 1);
   const points = values
     .map(
@@ -66,8 +66,8 @@ export function SparkChart({
 export function Histogram({ values }: { values: number[] }) {
   if (!values.length)
     return <div className="chart-empty">完成测试后查看耗时分布</div>;
-  const min = Math.min(...values),
-    max = Math.max(...values),
+  const min = values.reduce((a, b) => Math.min(a, b), Infinity),
+    max = values.reduce((a, b) => Math.max(a, b), -Infinity),
     step = (max - min || 1) / 10,
     bins = Array(10).fill(0);
   for (const value of values)
@@ -120,6 +120,7 @@ export function Performance({ task }: { task: Task | null }) {
       .map((r) => r.timings_ms.sample_total_ms)
       .filter((v): v is number => v != null);
   const stages = [
+    ...(task?.video ? [["video_decode_ms", "视频抽帧"]] : []),
     ["decode_ms", "读取 / 解码"],
     ["preprocess_ms", "预处理"],
     ["inference_ms", "模型推理"],
@@ -179,9 +180,13 @@ export function Performance({ task }: { task: Task | null }) {
                       width: total
                         ? `${((metrics?.stages[key]?.mean || 0) / total) * 100}%`
                         : "0%",
-                      background: ["#9bc8e5", "#9daae2", "#10a391", "#b9c4cd"][
-                        index
-                      ],
+                      background: [
+                        "#9bc8e5",
+                        "#9daae2",
+                        "#10a391",
+                        "#b9c4cd",
+                        "#9c82bd",
+                      ][index],
                     }}
                   />
                 </div>
@@ -215,7 +220,19 @@ export function Performance({ task }: { task: Task | null }) {
                 : "—"}
             </dd>
             <dt>统计口径</dt>
-            <dd>不含预热、上传下载及预览生成</dd>
+            <dd>
+              {task?.video
+                ? "吞吐量含抽帧，单帧耗时不含抽帧，复用结果不计时"
+                : "不含预热、上传下载及预览生成"}
+            </dd>
+            {task?.video && (
+              <>
+                <dt>视频帧</dt>
+                <dd>
+                  {task.video.name} · 复用 {task.report?.reused_frames ?? 0} 帧
+                </dd>
+              </>
+            )}
             <dt>精度评估</dt>
             <dd>
               {task?.report?.evaluation ? (
