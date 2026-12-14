@@ -101,7 +101,7 @@ npm run build --prefix apps/desktop
 
 ## 发布维护
 
-应用版本由桌面 package.json、Tauri 配置、Cargo.toml 与控制器版本共同维护；SDK（当前 0.1.2）和参考插件采用各自的兼容版本，不随应用版本一起升级。
+应用版本由桌面 package.json、Tauri 配置、Cargo.toml 与控制器版本共同维护。SDK（当前 0.1.3）和参考插件采用各自的兼容版本，不随应用版本一起升级。
 
 推送 `v<应用版本>` 标签会先运行完整验证并构建 NSIS 包。配置仓库 Actions Secrets `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后，构建器创建签名草稿，升级验证通过后才会发布稳定版。没有签名 Secret 时仅生成草稿 Release，不能将未签名包发布为在线更新。
 
@@ -109,7 +109,7 @@ npm run build --prefix apps/desktop
 
 ```sh
 cd apps/desktop
-npm run tauri -- signer sign --private-key-path <private-key-file> --app-version 0.4.0 <installer.exe>
+npm run tauri -- signer sign --private-key-path <private-key-file> --app-version 0.5.0 <installer.exe>
 cd ../..
 uv run python scripts/release_assets.py <release-dir> --record
 ```
