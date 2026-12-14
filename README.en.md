@@ -14,7 +14,7 @@ ModelDock is a plugin-based Windows desktop tool for testing models locally or o
 - **Model plugins**: Includes ONNX classification, YOLO detection, and timm image classification plugins, with a searchable pretrained configuration catalog and model family filters for timm.
 - **Isolated environments**: Uses uv to isolate Python environments by node and plugin, with plugin ZIP import and environment installation, repair, and removal.
 - **Flexible weight import**: Import local files, HTTP/HTTPS direct links, or official timm pretrained weights, with download progress, cancellation, retries, and optional SHA-256 verification.
-- **Multiple test modes**: Test single images, image folders, batches, or performance after warmup; queue, cancel, and rerun tasks with the same configuration.
+- **Multiple test modes**: Select image files or folders and ModelDock automatically chooses single-image or batch testing based on the image count. Separate modes support video and performance testing after warmup. Queue, cancel, and rerun tasks with the same configuration.
 - **Visual results**: Switch between original and annotated images, link detection boxes with result lists, filter by class and confidence, zoom and pan, and export PNG results.
 - **Performance analysis and comparison**: Inspect per-sample latency, distributions, P50/P95, throughput, stage timings, and process memory samples; compare test conditions.
 - **History and reports**: Save model, input, and environment summaries, inspect per-item errors, and export JSON/CSV reports.
@@ -24,7 +24,7 @@ On Windows x64, EfficientNet, YOLO and ResNet ONNX plugins offer CPU and DirectM
 
 Batch classification accepts a UTF-8 CSV headed `filename,class_id`. Match each unique input filename to a zero-based class index from the model labels. Performance and JSON reports show Top-1 and Top-K accuracy on successful samples and the number excluded. Detection mAP is not supported.
 
-Batch mode accepts a video file when FFmpeg and FFprobe are on PATH on the machines that read the video. Sample by time, frame interval, uniform count or every frame. Scroll through thumbnails and click to infer a frame. Compatible single-frame results are reused in batch runs. Keep the original video for history previews.
+Video mode accepts a video file when FFmpeg and FFprobe are on PATH on the machines that read the video. Sample by time, frame interval, uniform count or every frame. Scroll through thumbnails and click to infer a frame. Compatible single-frame results are reused in batch runs. Keep the original video for history previews.
 
 ## Screenshots
 

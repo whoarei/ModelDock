@@ -12,75 +12,118 @@ interface Preview {
 }
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function useBatchImages(request: StartRequest, taskId: string) {
-  const { paths, mode, source, node_id, model_instance_id } = request;
-  const { video } = request;
-  const [info, setInfo] = useState<VideoInfo>();
-  const inputNode = source === "local" ? "local" : node_id;
-  const [images, setImages] = useState<BatchImage[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [previews, setPreviews] = useState<Record<string, Preview>>({});
-  const pending = useRef(new Set<string>());
-
+// Resolve directories and overlapping paths once for both the gallery and submission.
+export function useImageFiles(paths: string[] | undefined, inputNode: string) {
+  const [selection, setSelection] = useState<{
+    inputs: string[];
+    node: string;
+    paths: string[];
+    images: BatchImage[];
+    error?: string;
+  }>();
   useEffect(() => {
-    setImages([]);
-    setInfo(undefined);
-    setError("");
-    const enabled = mode === "batch" && !!paths.length && !taskId;
-    setLoading(enabled);
-    if (!enabled) return;
+    setSelection(undefined);
+    if (!paths?.length) return;
     let live = true;
     const timer = setTimeout(
       async () => {
         try {
-          if (video) {
-            const { frames, ...metadata } = await api("video_info", {
-              node_id: inputNode,
-              paths,
-              video,
-            });
-            if (!live) return;
-            setInfo(metadata);
-            setImages(
-              frames.map(([number, us], index) => ({
-                path: paths[0],
-                sample_id: String(index).padStart(6, "0"),
-                filename: "frame-" + String(number).padStart(6, "0") + ".png",
-                timestamp_ms: us / 1000,
-                frame_index: number,
-                video_file: metadata.name,
-                status: "pending",
-                prediction: null,
-                timings_ms: {},
-              })),
-            );
-            return;
-          }
           const files = await api("list_images", { node_id: inputNode, paths });
           if (live)
-            setImages(
-              files.map((file, index) => ({
+            setSelection({
+              inputs: paths,
+              node: inputNode,
+              paths: files.map((file) => file.path),
+              images: files.map((file, index) => ({
                 ...file,
                 sample_id: String(index).padStart(6, "0"),
                 status: "pending",
                 prediction: null,
                 timings_ms: {},
               })),
-            );
+            });
+        } catch (e) {
+          if (live)
+            setSelection({
+              inputs: paths,
+              node: inputNode,
+              paths: [],
+              images: [],
+              error: message(e),
+            });
+        }
+      },
+      inputNode === "local" ? 0 : 400,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [paths, inputNode]);
+  return selection && selection.inputs === paths && selection.node === inputNode
+    ? selection
+    : undefined;
+}
+
+export function useBatchImages(
+  request: StartRequest,
+  taskId: string,
+  images?: BatchImage[],
+) {
+  const { paths, mode, source, node_id, model_instance_id } = request;
+  const { video } = request;
+  const [info, setInfo] = useState<VideoInfo>();
+  const inputNode = source === "local" ? "local" : node_id;
+  const [frames, setFrames] = useState<BatchImage[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [previews, setPreviews] = useState<Record<string, Preview>>({});
+  const pending = useRef(new Set<string>());
+
+  useEffect(() => {
+    setFrames([]);
+    setInfo(undefined);
+    setError("");
+    const enabled = !!video && !!paths.length && !taskId;
+    setLoading(enabled);
+    if (!enabled) return;
+    let live = true;
+    const timer = setTimeout(
+      async () => {
+        try {
+          const { frames, ...metadata } = await api("video_info", {
+            node_id: inputNode,
+            paths,
+            video,
+          });
+          if (!live) return;
+          setInfo(metadata);
+          setFrames(
+            frames.map(([number, us], index) => ({
+              path: paths[0],
+              sample_id: String(index).padStart(6, "0"),
+              filename: "frame-" + String(number).padStart(6, "0") + ".png",
+              timestamp_ms: us / 1000,
+              frame_index: number,
+              video_file: metadata.name,
+              status: "pending",
+              prediction: null,
+              timings_ms: {},
+            })),
+          );
         } catch (e) {
           if (live) setError(message(e));
         } finally {
           if (live) setLoading(false);
         }
       },
-      source === "remote" ? 400 : video ? 180 : 0,
+      source === "remote" ? 400 : 180,
     );
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [mode, inputNode, paths, source, taskId, video]);
+  }, [inputNode, paths, source, taskId, video]);
 
   // Each import/configuration owns its requests. Late responses from a previous
   // model or node must never populate a reused sample number.
@@ -145,7 +188,7 @@ export function useBatchImages(request: StartRequest, taskId: string) {
   }
 
   return {
-    images,
+    images: images ?? frames,
     info,
     loading,
     error,

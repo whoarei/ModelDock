@@ -34,7 +34,7 @@ import { useNode } from "./hooks/useNode";
 import { useTask } from "./hooks/useTask";
 import { submitTask } from "./services/tasks";
 import VideoInput from "./components/VideoInput";
-import { useBatchImages } from "./hooks/useBatchImages";
+import { useBatchImages, useImageFiles } from "./hooks/useBatchImages";
 import { api, pickFiles } from "./api";
 import { number } from "./charts";
 import TaskResults from "./components/TaskResults";
@@ -193,7 +193,6 @@ export default function App() {
     [paths, setPaths] = useState<string[]>([]),
     [remotePaths, setRemotePaths] = useState(""),
     [inputSource, setSource] = useState("local"),
-    [videoInput, setVideoInput] = useState(false),
     [videoPath, setVideoPath] = useState(""),
     [sampling, setSampling] = useState<Sampling>({
       method: "fps",
@@ -201,7 +200,7 @@ export default function App() {
       start: 0,
     }),
     [annotations, setAnnotations] = useState(""),
-    [mode, setMode] = useState("single"),
+    [testMode, setTestMode] = useState("images"),
     [iterations, setIterations] = useState(100),
     [warmup, setWarmup] = useState(10),
     [threads, setThreads] = useState(1),
@@ -256,9 +255,6 @@ export default function App() {
     setCompareIds([]);
     setComparison([]);
   }, [nodeId]);
-  useEffect(() => {
-    setAnnotations("");
-  }, [selectedModel, mode, source]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 5000);
@@ -374,7 +370,7 @@ export default function App() {
   const activeNode = nodes.find((n) => n.id === nodeId);
   async function chooseInputs(directory = false) {
     const files = await pickFiles({
-      multiple: mode !== "single",
+      multiple: true,
       directory,
       extensions: ["png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff"],
     });
@@ -415,7 +411,7 @@ export default function App() {
       setModal(null);
     });
   }
-  const video = mode === "batch" && videoInput ? sampling : undefined;
+  const video = testMode === "video" ? sampling : undefined;
   const inputs = useMemo(
     () =>
       video
@@ -428,11 +424,27 @@ export default function App() {
           : paths,
     [source, remotePaths, paths, video, videoPath],
   );
+  const selection = useImageFiles(
+    testMode === "images" ? inputs : undefined,
+    source === "local" ? "local" : nodeId,
+  );
+  const imageCount = selection?.images.length ?? 0;
+  const mode =
+    testMode === "benchmark"
+      ? "benchmark"
+      : video || imageCount > 1
+        ? "batch"
+        : "single";
+  const imageSummary = imageCount === 1 ? "单图测试" : "批量测试";
+  useEffect(() => {
+    setAnnotations("");
+  }, [selectedModel, inputs, testMode, source]);
+  const taskPaths = selection?.paths ?? inputs;
   const request = useMemo(
     () => ({
       node_id: nodeId,
       model_instance_id: selectedModel,
-      paths: inputs,
+      paths: taskPaths,
       video,
       mode,
       iterations,
@@ -444,7 +456,7 @@ export default function App() {
     [
       nodeId,
       selectedModel,
-      inputs,
+      taskPaths,
       video,
       mode,
       iterations,
@@ -459,7 +471,7 @@ export default function App() {
   useEffect(() => {
     setTaskId("");
   }, [request]);
-  const batch = useBatchImages(request, taskQuery.taskId);
+  const batch = useBatchImages(request, taskQuery.taskId, selection?.images);
 
   const videoInfo = batch.info ?? taskQuery.detail?.video;
   const reusableFrames = Object.fromEntries(
@@ -844,39 +856,21 @@ export default function App() {
                       <span>测试模式</span>
                       <div className="segmented">
                         {[
-                          ["single", "单图"],
-                          ["batch", "批量"],
+                          ["images", "图片"],
+                          ["video", "视频"],
                           ["benchmark", "性能"],
                         ].map(([id, label]) => (
                           <button
                             key={id}
-                            className={mode === id ? "selected" : ""}
-                            onClick={() => setMode(id)}
+                            className={testMode === id ? "selected" : ""}
+                            aria-pressed={testMode === id}
+                            onClick={() => setTestMode(id)}
                           >
                             {label}
                           </button>
                         ))}
                       </div>
                     </div>
-                    {mode === "batch" && (
-                      <div className="field">
-                        <span>输入类型</span>
-                        <div className="segmented">
-                          <button
-                            className={!video ? "selected" : ""}
-                            onClick={() => setVideoInput(false)}
-                          >
-                            图片
-                          </button>
-                          <button
-                            className={video ? "selected" : ""}
-                            onClick={() => setVideoInput(true)}
-                          >
-                            视频
-                          </button>
-                        </div>
-                      </div>
-                    )}
                     {nodeId !== "local" && (
                       <label className="field">
                         <span>输入来源</span>
@@ -929,23 +923,25 @@ export default function App() {
                             <Upload size={21} />
                           </div>
                           <strong>
-                            {paths.length
-                              ? `已选择 ${paths.length} 个输入`
-                              : "选择测试图片"}
+                            {imageCount
+                              ? `已选择 ${imageCount} 张图片`
+                              : paths.length && testMode === "benchmark"
+                                ? `已选择 ${paths.length} 个输入`
+                                : "选择测试图片（可多选）"}
                           </strong>
-                          <span>PNG、JPG、BMP、WEBP、TIFF</span>
+                          <span>
+                            {imageCount
+                              ? `${imageSummary} · 点击重新选择`
+                              : "PNG、JPG、BMP、WEBP、TIFF"}
+                          </span>
                         </button>
-                        {mode !== "single" && (
-                          <button
-                            className="button subtle wide"
-                            onClick={() =>
-                              chooseInputs(true).catch(handleError)
-                            }
-                          >
-                            <FolderOpen size={15} />
-                            选择图片目录
-                          </button>
-                        )}
+                        <button
+                          className="button subtle wide"
+                          onClick={() => chooseInputs(true).catch(handleError)}
+                        >
+                          <FolderOpen size={15} />
+                          选择图片目录
+                        </button>
                         {paths.length > 0 && (
                           <div className="file-chips">
                             {paths.slice(0, 3).map((p, i) => (
@@ -971,6 +967,21 @@ export default function App() {
                         )}
                       </>
                     )}
+                    {testMode === "images" &&
+                      inputs.length > 0 &&
+                      (!selection ? (
+                        <p className="config-note">正在读取图片…</p>
+                      ) : selection.error ? (
+                        <div className="alert error" role="alert">
+                          {selection.error}
+                        </div>
+                      ) : (
+                        source === "remote" && (
+                          <p className="config-note">
+                            {imageSummary} · 共 {imageCount} 张图片
+                          </p>
+                        )
+                      ))}
                     {mode === "batch" &&
                       !video &&
                       currentModel?.task === "classification" && (
@@ -1072,6 +1083,7 @@ export default function App() {
                         !!busy ||
                         !selectedModel ||
                         !inputs.length ||
+                        (testMode === "images" && !imageCount) ||
                         (!!video && (!videoInfo || batch.loading))
                       }
                       onClick={() => startTask()}
@@ -1787,7 +1799,8 @@ export default function App() {
                   <div>
                     <h3>运行与查看</h3>
                     <p>
-                      批量模式支持图片目录和视频。滚动浏览、点击缩略图推理，使用方向键切换。视频抽帧需要 FFmpeg 和 FFprobe，历史预览需保留原视频。
+                      在“图片”中选择一张、多张图片或目录，工作台会按图片数量自动切换单图和批量测试。点击缩略图推理，使用方向键切换。视频抽帧需要
+                      FFmpeg 和 FFprobe，历史预览需保留原视频。
                     </p>
                   </div>
                 </div>

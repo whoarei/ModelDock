@@ -82,12 +82,18 @@ test("a directory scrolls virtually before any inference", async ({
   });
   await page.goto("/");
   await expect(page.locator(".connecting")).toHaveCount(0);
-  await page.getByRole("button", { name: "批量", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "图片", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: /^(单图|批量)$/ })).toHaveCount(
+    0,
+  );
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "选择图片目录" }).click();
   await (await chooser).setFiles(directory);
   const grid = page.locator(".image-grid");
   await expect(grid.locator("img").first()).toBeVisible();
+  await expect(page.locator(".upload-zone")).toContainText("已选择 51 张图片");
   await expect(page.locator(".count-pill").last()).toHaveText("51");
   expect(await grid.locator(".image-tile").count()).toBeLessThan(51);
   const firstName = await grid
@@ -207,7 +213,6 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     "color-classifier.onnx",
     "classification-labels.txt",
   );
-  await page.getByRole("button", { name: "批量", exact: true }).click();
   let chooser = page.waitForEvent("filechooser");
   await page.locator(".upload-zone").click();
   await (
@@ -216,6 +221,7 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     ["red.png", "blue.png", "broken.jpg"].map((n) => path.join(fixtures, n)),
   );
   const tiles = page.locator(".image-tile");
+  await expect(page.locator(".upload-zone")).toContainText("批量测试");
   await expect(page.getByRole("heading", { name: "图片列表" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "样本结果" })).toHaveCount(0);
   await expect(tiles).toHaveCount(3);
@@ -305,19 +311,37 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     path: testInfo.outputPath("performance.png"),
     fullPage: true,
   });
+  await page.getByLabel("移除图片").last().click();
+  await expect(page.locator(".upload-zone")).toContainText("已选择 2 张图片");
+  await expect(
+    page.getByRole("button", { name: "选择本机标注 CSV" }),
+  ).toBeVisible();
+  await page.getByLabel("移除图片").last().click();
+  await expect(page.locator(".upload-zone")).toContainText("单图测试");
+  await expect(page.getByRole("heading", { name: "样本结果" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "选择本机标注 CSV" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "性能", exact: true }).click();
+  await page.getByText("高级测试设置").click();
+  await expect(page.getByLabel("预热次数")).toBeVisible();
+  await page.getByRole("button", { name: "图片", exact: true }).click();
+  await expect(page.getByLabel("预热次数")).toHaveCount(0);
+  await expect(page.locator(".upload-zone")).toContainText("单图测试");
+  await page.getByLabel("移除图片").click();
+  await expect(
+    page.getByRole("button", { name: "开始测试", exact: true }),
+  ).toBeDisabled();
   await addModel(
     detectionName,
     "yolo",
     "detection-fixture.onnx",
     "detection-labels.txt",
   );
-  await page.getByRole("button", { name: "单图", exact: true }).click();
   chooser = page.waitForEvent("filechooser");
   await page.locator(".upload-zone").click();
   await (await chooser).setFiles(path.join(fixtures, "red.png"));
-  // File selection starts an asynchronous upload through the development bridge.
-  // Wait for the previous batch selection to be replaced before submitting.
-  await expect(page.locator(".upload-zone")).toContainText("已选择 1 个输入");
+  await expect(page.locator(".upload-zone")).toContainText("已选择 1 张图片");
   await page.getByRole("button", { name: "开始测试", exact: true }).click();
   await expect(page.getByText("已完成", { exact: true })).toBeVisible();
   await expect(page.locator('svg[aria-label="检测框"] > g')).toHaveCount(2);
@@ -430,7 +454,6 @@ test("video frames scroll, seek, infer and restore through a real batch", async 
   await expect(page.locator(".connecting")).toHaveCount(0);
   const model = page.getByLabel("模型实例", { exact: true });
   await model.selectOption(modelId);
-  await page.getByRole("button", { name: "批量", exact: true }).click();
   await page.getByRole("button", { name: "视频", exact: true }).click();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: /选择视频文件/ }).click();
@@ -526,12 +549,56 @@ test("remote inputs reset on node changes, terminal pages stop polling", async (
           data: {
             node: { id: args.node_id, platform: "windows-x86_64" },
             nodes,
-            plugins: [],
-            installations: [],
-            models: [],
+            plugins: [
+              {
+                id: "test",
+                digest: "test",
+                manifest: { models: [{ id: "demo" }], runtime_profiles: [] },
+              },
+            ],
+            installations: [
+              {
+                id: "test",
+                state: "ready",
+                plugin_digest: "test",
+                fingerprint: "env",
+              },
+            ],
+            models: [
+              {
+                id: "model",
+                name: "Demo",
+                state: "ready",
+                model_id: "demo",
+                plugin_id: "test",
+                plugin_digest: "test",
+                validation_fingerprint: "env",
+              },
+            ],
             tasks: [task],
           },
         },
+      });
+    if (command === "list_images" && args.node_id === "ssh") {
+      if (args.paths[0] === "/missing")
+        return route.fulfill({
+          json: { ok: false, error: { message: "目录不存在" } },
+        });
+      const names =
+        args.paths[0] === "/data/images" ? ["a.png", "b.jpg"] : ["a.png"];
+      return route.fulfill({
+        json: {
+          ok: true,
+          data: names.map((filename) => ({
+            path: "/data/images/" + filename,
+            filename,
+          })),
+        },
+      });
+    }
+    if (command === "thumbnails")
+      return route.fulfill({
+        json: { ok: true, data: args.paths.map(() => null) },
       });
     if (command === "task_detail") {
       calls.push(args.offset);
@@ -545,9 +612,21 @@ test("remote inputs reset on node changes, terminal pages stop polling", async (
   const node = page.getByRole("combobox", { name: "运行节点", exact: true });
   await node.selectOption("ssh");
   await page.getByLabel("输入来源").selectOption("remote");
-  await expect(page.getByPlaceholder("/data/images")).toBeVisible();
+  const paths = page.getByPlaceholder("/data/images");
+  const run = page.getByRole("button", { name: "开始测试", exact: true });
+  await paths.fill("/data/images");
+  await expect(page.getByText("批量测试 · 共 2 张图片")).toBeVisible();
+  await expect(run).toBeEnabled();
+  await paths.fill("/data/images/a.png\n/data/images/a.png");
+  await expect(run).toBeDisabled();
+  await expect(page.getByText("单图测试 · 共 1 张图片")).toBeVisible();
+  await expect(run).toBeEnabled();
+  await paths.fill("/missing");
+  await expect(page.getByRole("alert")).toContainText("目录不存在");
+  await expect(run).toBeDisabled();
   await node.selectOption("local");
   await expect(page.locator(".upload-zone")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   await page.getByRole("button", { name: "测试记录", exact: true }).click();
   await page.getByRole("button", { name: "查看", exact: true }).click();
   await page.getByRole("button", { name: "下一页" }).click();
@@ -654,7 +733,6 @@ test("rapid scrolling over 18,000 frames only requests the settled viewport", as
   });
   await page.goto("/");
   await expect(page.locator(".connecting")).toHaveCount(0);
-  await page.getByRole("button", { name: "批量", exact: true }).click();
   await page.getByRole("button", { name: "视频", exact: true }).click();
   await page.getByLabel("抽帧方式").selectOption("all");
   const chooser = page.waitForEvent("filechooser");
