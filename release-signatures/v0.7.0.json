@@ -1,0 +1,8 @@
+{
+  "version": "0.7.0",
+  "installer_sha256": "84c466385d06abbf1d7a3289f6dd87e07a61c1165c69dda4fc5e639441f1d1ea",
+  "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUOXdlbUFTTStVbzNLZklVRjl0QXdnV1B4MnNTRG1GTTlqRkx5MnNxclczK2w0aWU2QlkzajhzTjAwb3pIdllJMXI5ODNGaldkL0haK0xvOEp5QlNaSUQrbVBCTXM2ZFFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQwNDUzCWZpbGU6TW9kZWxEb2NrXzAuNy4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjowLjcuMApYK2xIbEJpcFA4cFFSeURBL2Z4UkFjL1NZS1IyRWpmRzlhbVpHZVlnbG9xaU8vLzNSbGNKMXhMVlg5WkszZHhMUE5kWmdXcHJ3UVoxSE1id3BxQk5Ddz09Cg==",
+  "artifact_run_id": 49253576985,
+  "source_sha": "e3fda46a3290d0ae0ce5ad087a08aaadccf6bebc",
+  "expected_candidate_tag_sha": "e3fda46a3290d0ae0ce5ad087a08aaadccf6bebc"
+}
