@@ -14,6 +14,7 @@
       {
         "label": "main",
         "create": false,
+        "decorations": false,
         "title": "ModelDock · 模型坞",
         "width": 1440,
         "height": 960,

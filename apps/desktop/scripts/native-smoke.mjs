@@ -88,6 +88,31 @@ try {
   await page.waitForFunction(() => window.__TAURI_INTERNALS__?.invoke, {
     timeout: 60000,
   });
+  const windowState = (query) =>
+    page.evaluate(
+      (query) =>
+        window.__TAURI_INTERNALS__.invoke("plugin:window|" + query, {
+          label: "main",
+        }),
+      query,
+    );
+  assert.equal(await windowState("is_decorated"), false);
+  const controls = page.getByRole("group", { name: "窗口控制" });
+  await controls.waitFor();
+  assert.equal(
+    await page.locator(".topbar").getAttribute("data-tauri-drag-region"),
+    "deep",
+  );
+  const initiallyMaximized = await windowState("is_maximized");
+  for (const target of [!initiallyMaximized, initiallyMaximized]) {
+    await controls
+      .getByRole("button", { name: target ? "最大化" : "还原" })
+      .click();
+    await controls
+      .getByRole("button", { name: target ? "还原" : "最大化" })
+      .waitFor();
+    assert.equal(await windowState("is_maximized"), target);
+  }
   async function api(command, args = {}) {
     const response = await page.evaluate(
       ({ command, args }) =>
@@ -290,6 +315,7 @@ try {
         version,
         checks: [
           "Windows WebView2",
+          "Custom title bar, maximize and restore",
           "Tauri IPC",
           "managed Python",
           "isolated uv environments",

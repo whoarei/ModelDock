@@ -4,6 +4,8 @@ import Plugins from "./pages/Plugins";
 import Nodes from "./pages/Nodes";
 import HistoryView from "./pages/HistoryView";
 import { useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
+import WindowControls from "./components/WindowControls";
 import {
   LayoutDashboard,
   Boxes,
@@ -51,6 +53,7 @@ const navigation = [
   ["history", "测试记录", History],
 ] as const;
 const basename = (value: string) => value.split(/[\\/]/).pop() || value;
+const desktop = isTauri();
 function defaults(spec: ModelSpec | undefined): Params {
   return Object.fromEntries(
     Object.entries(spec?.parameter_schema_data?.properties || {})
@@ -456,9 +459,12 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={desktop ? "app-shell desktop" : "app-shell"}>
       <aside className="sidebar">
-        <div className="brand">
+        <div
+          className="brand"
+          data-tauri-drag-region={desktop ? "deep" : undefined}
+        >
           <Logo />
           <div>
             <strong>ModelDock</strong>
@@ -501,7 +507,10 @@ export default function App() {
         </button>
       </aside>
       <div className="main-shell">
-        <header className="topbar">
+        <header
+          className="topbar"
+          data-tauri-drag-region={desktop ? "deep" : undefined}
+        >
           <div className="breadcrumb">
             工作空间
             <ChevronRight size={14} />
@@ -519,7 +528,11 @@ export default function App() {
             >
               <RefreshCw size={17} />
             </button>
-            <span className="avatar">M</span>
+            {desktop ? (
+              <WindowControls onError={handleError} />
+            ) : (
+              <span className="avatar">M</span>
+            )}
           </div>
         </header>
         <main>
@@ -1653,8 +1666,8 @@ export default function App() {
                   <div>
                     <h3>导入你的模型</h3>
                     <p>
-                      分类模型采用 RGB 中心裁剪和标准归一化。YOLO 支持 640×640
-                      输入、[1,4+C,N] 输出、不含内置 NMS 的检测导出。
+                      分类模型采用 RGB 中心裁剪和标准归一化。选择 YOLO 的 ONNX
+                      权重后，插件会识别通用或端到端检测格式、输入尺寸和类别信息。可用类别文件覆盖内置名称。
                     </p>
                   </div>
                 </div>

@@ -378,6 +378,133 @@ input[type="checkbox"] {
   background: #eef2f5;
   color: #344657;
 }
+/* The native window shares one title row with the sidebar and breadcrumb. */
+.desktop {
+  --title-height: 48px;
+}
+html:has(.desktop) {
+  scroll-padding-top: 48px;
+}
+.desktop .sidebar {
+  padding-top: 0;
+  padding-inline: 0;
+  border-right: 0;
+}
+.desktop .sidebar > :is(nav, .nav-caption, .sidebar-help) {
+  margin-inline: 16px;
+}
+.desktop .sidebar-tip {
+  margin-inline: 22px;
+}
+.desktop .brand {
+  height: var(--title-height);
+  flex: none;
+  padding: 0 16px 0 19px;
+  white-space: nowrap;
+  gap: 10px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid #ffffff10;
+  user-select: none;
+}
+.desktop .brand-mark {
+  width: 27px;
+  height: 27px;
+}
+.desktop .brand > div {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+}
+.desktop .brand strong {
+  font-size: 15px;
+  letter-spacing: -0.25px;
+}
+.desktop .brand span {
+  font-size: 11px;
+  letter-spacing: 1px;
+  margin: 0;
+  color: #a6b7c5;
+}
+.desktop .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 18;
+  height: var(--title-height);
+  padding-right: 0;
+  user-select: none;
+}
+.desktop .breadcrumb {
+  font-size: 12px;
+  gap: 9px;
+  color: #788794;
+}
+.desktop .breadcrumb strong {
+  color: #304451;
+  font-weight: 600;
+}
+.desktop .topbar-right {
+  height: 100%;
+  gap: 14px;
+}
+.desktop .local-indicator {
+  color: #39756f;
+  background: #eff8f6;
+  padding: 4px 10px;
+  border-radius: 12px;
+}
+.desktop .modal-backdrop {
+  top: var(--title-height);
+}
+.desktop .modal {
+  max-height: 100%;
+}
+.desktop:has(.modal-backdrop) .topbar .icon-button {
+  display: none;
+}
+.window-controls {
+  display: flex;
+  align-items: center;
+  height: 100%;
+}
+.window-controls::before {
+  content: "";
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+}
+.window-controls button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #3d4d5c;
+  outline-offset: -3px;
+  cursor: default;
+}
+.window-controls svg {
+  width: 12px;
+  height: 12px;
+  stroke: currentColor;
+  fill: none;
+  pointer-events: none;
+}
+.window-controls button:hover {
+  background: #e9eef2;
+  color: #142536;
+}
+.window-controls button:active {
+  background: #dbe3ea;
+}
+.window-controls .window-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.window-controls .window-close:active {
+  background: #a52519;
+}
 .main-shell main {
   padding: 31px 30px 0;
   max-width: 1800px;
