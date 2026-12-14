@@ -1,0 +1,6 @@
+{
+  "output_layout": "channels_first",
+  "box_format": "xywh",
+  "external_nms": true,
+  "padding_value": 114
+}

@@ -100,6 +100,8 @@ try {
   let state = await api("state");
   assert.equal(state.version, version);
   for (const name of ["efficientnet", "resnet", "yolo", "timm"]) {
+    // Repeated local smoke runs can reuse a test profile with the same version.
+    await api("restore_builtin", { plugin_id: name });
     await api("install_plugin", {
       plugin_id: name,
       profile_id: name === "timm" ? "torch-cpu" : "onnx-cpu",
@@ -152,9 +154,17 @@ try {
     [
       "检测协议 · Windows 原生",
       "yolo",
-      "yolov8n",
+      "detect",
       "detection-fixture.onnx",
       "detection-labels.txt",
+      {},
+    ],
+    [
+      "端到端检测 · Windows 原生",
+      "yolo",
+      "end_to_end",
+      "end-to-end.onnx",
+      null,
       {},
     ],
     [
@@ -197,12 +207,23 @@ try {
       assert.deepEqual(await fs.readFile(download.path), expectedBytes);
       weightPath = download.path;
     }
+    if (plugin === "yolo") {
+      const inspection = await api("inspect_model", {
+        plugin_id: plugin,
+        model_id: "detect",
+        weight_path: weightPath,
+      });
+      assert.equal(
+        inspection.validation.extensions.modeldock.weight_info.model_id,
+        model,
+      );
+    }
     const instance = await api("create_model", {
       plugin_id: plugin,
       model_id: model,
       name,
       weight_path: weightPath,
-      labels_path: path.join(fixtures, labels),
+      labels_path: labels ? path.join(fixtures, labels) : "",
       parameters,
     });
     assert.equal(instance.state, "ready", instance.error);

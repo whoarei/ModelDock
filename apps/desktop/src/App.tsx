@@ -39,7 +39,8 @@ import WeightDownload from "./WeightDownload";
 import ModelChooser from "./ModelChooser";
 import { APP_VERSION } from "./updater";
 import type { Params, ModelSpec, Snapshot, Task, Node } from "./types";
-import { terminal } from "./types";
+import { imageSize, importableModels, terminal } from "./types";
+import { useWeightInfo } from "./hooks/useWeightInfo";
 
 type Page = "workbench" | "models" | "plugins" | "nodes" | "history";
 const navigation = [
@@ -277,8 +278,38 @@ export default function App() {
     spec = currentPlugin?.manifest.models.find(
       (m) => m.id === currentModel?.model_id,
     );
-  const formPlugin = plugins.find((p) => p.id === modelPlugin),
-    formSpec = formPlugin?.manifest.models.find((m) => m.id === modelType);
+  const formPlugin = plugins.find((p) => p.id === modelPlugin);
+  const choices = importableModels(formPlugin);
+  const preferred = choices.find((m) => m.id === modelType);
+  const weightSource = ["url", "pretrained"].includes(modelSource)
+    ? "remote"
+    : modelSource;
+  const inspection = useWeightInfo(
+    modal === "model" &&
+      readyForPlugin(modelPlugin) &&
+      preferred?.extensions?.modeldock?.weight_info === "1",
+    nodeId,
+    modelPlugin,
+    formPlugin?.digest,
+    modelType,
+    weightSource,
+    weight,
+  );
+  const detected = inspection.info;
+  const formSpec = choices.find(
+    (m) => m.id === (detected?.model_id || modelType),
+  );
+  useEffect(() => {
+    if (inspection.enabled) {
+      setModelParams((previous) => {
+        const next = defaults(formSpec);
+        for (const key of Object.keys(next)) {
+          if (key in previous) next[key] = previous[key];
+        }
+        return next;
+      });
+    }
+  }, [inspection.enabled, formSpec?.id]);
   const providers =
     currentModel?.validation?.providers ||
     currentPlugin?.manifest.runtime_profiles.find(
@@ -335,8 +366,9 @@ export default function App() {
     const plugin = plugins.find((p) => readyForPlugin(p.id)) || plugins[0];
     if (plugin) {
       setModelPlugin(plugin.id);
-      setModelType(plugin.manifest.models[0].id);
-      setModelParams(defaults(plugin.manifest.models[0]));
+      const first = importableModels(plugin)[0];
+      setModelType(first?.id || "");
+      setModelParams(defaults(first));
     }
     setModelName("");
     setWeight("");
@@ -345,18 +377,18 @@ export default function App() {
     setModal("model");
   }
   async function createModel() {
+    if (!formSpec || (inspection.enabled && !detected)) return;
     await perform("验证并导入模型", async () => {
       const value = await api("create_model", {
         node_id: nodeId,
         plugin_id: modelPlugin,
-        model_id: modelType,
+        model_id: formSpec.id,
+        weight_sha256: inspection.current?.sha256,
         name: modelName,
         weight_path: weight,
         labels_path: labels,
         parameters: modelParams,
-        source: ["url", "pretrained"].includes(modelSource)
-          ? "remote"
-          : modelSource,
+        source: weightSource,
       });
       if (value.state !== "ready")
         throw new Error(value.error || "模型验证失败");
@@ -417,8 +449,9 @@ export default function App() {
     setModelPlugin(id);
     const p = plugins.find((p) => p.id === id);
     if (p) {
-      setModelType(p.manifest.models[0].id);
-      setModelParams(defaults(p.manifest.models[0]));
+      const first = importableModels(p)[0];
+      setModelType(first?.id || "");
+      setModelParams(defaults(first));
     }
   }
 
@@ -869,9 +902,11 @@ export default function App() {
                     <div className="mini-heading">
                       模型参数
                       <span>
-                        {Array.isArray(spec?.config_data?.input_size)
-                          ? spec.config_data.input_size.join(" × ")
-                          : "—"}
+                        {imageSize(
+                          currentModel?.validation?.extensions?.modeldock
+                            ?.weight_info?.input_size ??
+                            spec?.config_data?.input_size,
+                        )}
                       </span>
                     </div>
                     <ParamsFields
@@ -1092,9 +1127,7 @@ export default function App() {
                 <div
                   className={
                     "two-fields " +
-                    ((formPlugin?.manifest.models.length || 0) > 20
-                      ? "catalog-fields"
-                      : "")
+                    (choices.length > 20 ? "catalog-fields" : "")
                   }
                 >
                   <label className="field">
@@ -1114,9 +1147,9 @@ export default function App() {
                   </label>
                   <ModelChooser
                     key={modelPlugin}
-                    models={formPlugin?.manifest.models || []}
-                    value={modelType}
-                    disabled={!!busy}
+                    models={choices}
+                    value={detected?.model_id || modelType}
+                    disabled={!!busy || !!detected}
                     onChange={(id) => {
                       if (["url", "pretrained"].includes(modelSource)) {
                         setWeight("");
@@ -1244,6 +1277,68 @@ export default function App() {
                     </div>
                   </label>
                 )}
+                {inspection.enabled && (
+                  <div className="weight-info" role="status">
+                    {!weight ? (
+                      "选择权重后自动识别检测格式、输入尺寸与类别。"
+                    ) : inspection.needsUpload ? (
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={inspection.start}
+                      >
+                        上传到当前节点并识别
+                      </button>
+                    ) : inspection.current?.error ? (
+                      <>
+                        <span className="danger-text">
+                          {inspection.current.error}
+                        </span>{" "}
+                        <button
+                          type="button"
+                          className="button"
+                          onClick={inspection.start}
+                        >
+                          重新识别
+                        </button>
+                      </>
+                    ) : detected ? (
+                      <>
+                        <strong>已识别为{formSpec?.name}</strong>
+                        <div>
+                          输入 {imageSize(detected.input_size)}（宽 × 高） ·{" "}
+                          {detected.class_count
+                            ? detected.class_count + " 个类别"
+                            : "类别数未知"}
+                        </div>
+                        <div>
+                          输入{" "}
+                          {inspection.current?.validation?.inputs?.[0]?.dtype} [
+                          {inspection.current?.validation?.inputs?.[0]?.shape
+                            .map((d) => d ?? "?")
+                            .join(", ")}
+                          ] · 输出{" "}
+                          {inspection.current?.validation?.outputs?.[0]?.dtype}{" "}
+                          [
+                          {inspection.current?.validation?.outputs?.[0]?.shape
+                            .map((d) => d ?? "?")
+                            .join(", ")}
+                          ]
+                        </div>
+                        {detected.labels ? (
+                          <div>
+                            内置类别 · {detected.labels.slice(0, 6).join("、")}
+                            {detected.labels.length > 6 ? "…" : ""}
+                          </div>
+                        ) : (
+                          <div>未找到类别名称，可提供类别文件或使用编号。</div>
+                        )}
+                      </>
+                    ) : (
+                      "正在识别权重…"
+                    )}
+                  </div>
+                )}
                 {formSpec?.extensions?.modeldock?.pretrained &&
                   modelSource === "pretrained" && (
                     <p className="muted small-text">
@@ -1264,7 +1359,9 @@ export default function App() {
                       placeholder={
                         nodeId !== "local" && modelSource !== "local"
                           ? "/data/labels.txt（可选）"
-                          : "未提供时使用类别编号"
+                          : detected?.labels
+                            ? "可选，覆盖权重内置的类别名称"
+                            : "未提供时使用类别编号"
                       }
                       value={labels}
                       onChange={(e) => setLabels(e.target.value)}
@@ -1311,7 +1408,13 @@ export default function App() {
                   <button
                     className="button primary"
                     type="submit"
-                    disabled={!!busy || !weight || !readyForPlugin(modelPlugin)}
+                    disabled={
+                      !!busy ||
+                      !weight ||
+                      !formSpec ||
+                      !readyForPlugin(modelPlugin) ||
+                      (inspection.enabled && !detected)
+                    }
                   >
                     {busy ? (
                       <Loader2 className="spin" size={16} />

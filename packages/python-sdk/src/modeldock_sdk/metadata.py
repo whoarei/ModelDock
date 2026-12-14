@@ -5,6 +5,31 @@ import json
 from .core import PluginError
 
 
+def _validate_weight_info(info):
+    if not isinstance(info, dict) or info.get("schema_version") != "1":
+        raise ValueError("weight_info 必须为版本 1 的对象")
+    if set(info) - {"schema_version", "model_id", "input_size", "class_count", "labels"}:
+        raise ValueError("weight_info 包含未知字段")
+    if not isinstance(info.get("model_id"), str) or not info["model_id"]:
+        raise ValueError("weight_info 缺少模型标识")
+    size = info.get("input_size")
+    if (
+        not isinstance(size, list)
+        or len(size) != 2
+        or any(type(d) is not int or d < 1 for d in size)
+    ):
+        raise ValueError("input_size 需要正整数高度和宽度")
+    count, labels = info.get("class_count"), info.get("labels")
+    if count is not None and (type(count) is not int or count < 1):
+        raise ValueError("类别数必须为正整数或 null")
+    if labels is not None and (
+        not isinstance(labels, list)
+        or len(labels) != count
+        or any(not isinstance(s, str) or not s.strip() or len(s.splitlines()) != 1 for s in labels)
+    ):
+        raise ValueError("类别名称列表无效或与类别数不符")
+
+
 def validate_model_metadata(value):
     try:
         if not isinstance(value, dict) or value.get("schema_version") != "1":
@@ -18,6 +43,11 @@ def validate_model_metadata(value):
             raise ValueError("providers 必须为非空名称的列表")
         if "extensions" in value and not isinstance(value["extensions"], dict):
             raise ValueError("extensions 必须为对象")
+        common = value.get("extensions", {}).get("modeldock", {})
+        if not isinstance(common, dict):
+            raise ValueError("extensions.modeldock 必须为对象")
+        if "weight_info" in common:
+            _validate_weight_info(common["weight_info"])
         for field in ("inputs", "outputs"):
             tensors = value.get(field, [])
             if not isinstance(tensors, list):

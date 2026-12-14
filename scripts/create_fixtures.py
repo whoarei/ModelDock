@@ -50,6 +50,21 @@ def create(directory):
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
     model.ir_version = 10
     onnx.save(model, directory / "detection-fixture.onnx")
+    # Non-square input, two overlapping final detections, one padded row.
+    final = np.array(
+        [[[60, 40, 300, 200, 0.8, 1], [60, 40, 300, 200, 0.9, 1], [0] * 6]],
+        dtype=np.float32,
+    )
+    graph = helper.make_graph(
+        [helper.make_node("Constant", [], ["result"], value=numpy_helper.from_array(final))],
+        "final-detection-fixture",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, 320, 480])],
+        [helper.make_tensor_value_info("result", TensorProto.FLOAT, [1, 3, 6])],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    model.ir_version = 10
+    helper.set_model_props(model, {"task": "detect", "names": "{1: '汽车', 0: '行人'}"})
+    onnx.save(model, directory / "end-to-end.onnx")
     (directory / "classification-labels.txt").write_text("red\nblue\n", encoding="utf-8")
     (directory / "detection-labels.txt").write_text("person\ncar\n", encoding="utf-8")
     Image.new("RGB", (960, 640), (235, 55, 65)).save(directory / "red.png")

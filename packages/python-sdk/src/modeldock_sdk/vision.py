@@ -69,6 +69,10 @@ class OnnxVision(StagedPlugin):
             self.session.disable_fallback()
             if self.session.get_providers()[:1] != [provider]:
                 raise PluginError("DirectML 加载失败，未切换到 CPU", "PROVIDER_UNAVAILABLE", "load")
+        self.validate_io(instance)
+
+    def validate_io(self, instance):
+        model = self.model
         inputs = self.session.get_inputs()
         if len(inputs) != 1 or inputs[0].type != "tensor(float)" or len(inputs[0].shape) != 4:
             raise PluginError(
@@ -187,26 +191,30 @@ class OnnxVision(StagedPlugin):
             boxes = np.concatenate(
                 [rows[:, :2] - rows[:, 2:4] / 2, rows[:, :2] + rows[:, 2:4] / 2], axis=1
             )
-            boxes[:, [0, 2]] = (boxes[:, [0, 2]] - self.padding[0]) / self.ratio
-            boxes[:, [1, 3]] = (boxes[:, [1, 3]] - self.padding[1]) / self.ratio
-            boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, self.size["width"])
-            boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, self.size["height"])
-            valid = (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
-            boxes, classes, scores = boxes[valid], classes[valid], scores[valid]
-            indices = nms(boxes, scores, classes, params["iou"], params["max_detections"])
-            detections = [
-                dict(
-                    class_id=int(classes[i]),
-                    label=self.labels[int(classes[i])] if self.labels else str(classes[i]),
-                    score=float(scores[i]),
-                    bbox_xyxy=boxes[i].astype(float).tolist(),
-                )
-                for i in indices
-            ]
-            base["detections"] = sorted(
-                detections, key=lambda d: (-d["score"], d["class_id"], *d["bbox_xyxy"])
-            )
+            base["detections"] = self.detections(boxes, scores, classes, params)
         return base
+
+    def detections(self, boxes, scores, classes, params, *, apply_nms=True):
+        boxes[:, [0, 2]] = (boxes[:, [0, 2]] - self.padding[0]) / self.ratio
+        boxes[:, [1, 3]] = (boxes[:, [1, 3]] - self.padding[1]) / self.ratio
+        boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, self.size["width"])
+        boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, self.size["height"])
+        valid = (boxes[:, 2] > boxes[:, 0]) & (boxes[:, 3] > boxes[:, 1])
+        boxes, classes, scores = boxes[valid], classes[valid], scores[valid]
+        if apply_nms:
+            indices = nms(boxes, scores, classes, params["iou"], params["max_detections"])
+        else:
+            indices = np.argsort(-scores, kind="stable")[: params["max_detections"]]
+        detections = [
+            dict(
+                class_id=int(classes[i]),
+                label=self.labels[int(classes[i])] if self.labels else str(classes[i]),
+                score=float(scores[i]),
+                bbox_xyxy=boxes[i].astype(float).tolist(),
+            )
+            for i in indices
+        ]
+        return sorted(detections, key=lambda d: (-d["score"], d["class_id"], *d["bbox_xyxy"]))
 
     def close(self):
         self.session = None

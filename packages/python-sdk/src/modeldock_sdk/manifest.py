@@ -113,8 +113,17 @@ def read_manifest(root):
         if not isinstance(extensions, dict):
             raise ValueError("模型 extensions 必须为对象")
         common = extensions.get("modeldock", {})
-        if not isinstance(common, dict) or set(common) - {"family", "pretrained"}:
+        if not isinstance(common, dict) or set(common) - {
+            "family",
+            "pretrained",
+            "legacy",
+            "weight_info",
+        }:
             raise ValueError("extensions.modeldock 包含未知字段")
+        if "legacy" in common and type(common["legacy"]) is not bool:
+            raise ValueError("legacy 必须为布尔值")
+        if "weight_info" in common and common["weight_info"] != "1":
+            raise ValueError("不支持的 weight_info 版本")
         if "family" in common and (
             not isinstance(common["family"], str) or not common["family"].strip()
         ):

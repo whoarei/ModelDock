@@ -17,6 +17,18 @@
 .update-modal {
   color: #293641;
 }
+.weight-info {
+  margin: 12px 0 16px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  background: #f1f9f8;
+  font-size: 12px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.weight-info strong {
+  color: var(--accent-dark);
+}
 .weight-download {
   margin-top: 20px;
   margin-bottom: 24px;

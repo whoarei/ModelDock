@@ -10,6 +10,8 @@ export interface ModelSpec {
   capabilities?: { timing_mode: string };
   extensions?: {
     modeldock?: {
+      weight_info?: "1";
+      legacy?: boolean;
       family?: string;
       pretrained?: {
         parameters?: Params;
@@ -46,6 +48,28 @@ export interface Installation {
   last_error?: string;
   logs?: string;
 }
+export interface WeightInfo {
+  model_id: string;
+  input_size: [number, number];
+  labels?: string[] | null;
+  class_count?: number | null;
+}
+export interface Validation {
+  parameters: Params;
+  providers?: string[] | null;
+  inputs?: { shape: (string | number | null)[]; dtype: string }[];
+  outputs?: { shape: (string | number | null)[]; dtype: string }[];
+  extensions?: { modeldock?: { weight_info?: WeightInfo } };
+}
+export function importableModels(plugin?: Plugin) {
+  return (
+    plugin?.manifest.models.filter((m) => !m.extensions?.modeldock?.legacy) ||
+    []
+  );
+}
+export function imageSize(size?: number[]) {
+  return size?.length === 2 ? `${size[1]} × ${size[0]}` : "—";
+}
 export interface Model {
   id: string;
   name: string;
@@ -59,7 +83,7 @@ export interface Model {
   plugin_digest?: string;
   weight: { sha256: string; size: number; path: string };
   error?: string;
-  validation?: { parameters: Params; providers?: string[] | null };
+  validation?: Validation;
 }
 export interface Node {
   id: string;

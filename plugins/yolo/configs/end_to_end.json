@@ -1,0 +1,6 @@
+{
+  "output_layout": "rows",
+  "box_format": "xyxy",
+  "external_nms": false,
+  "padding_value": 114
+}

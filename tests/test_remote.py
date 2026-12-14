@@ -180,6 +180,48 @@ def test_ssh_deploy_upload_and_disconnected_task(
             ),
         )
         assert imported["state"] == "ready", imported
+        api("install_plugin", dict(node_id=node["id"], plugin_id="yolo", profile_id="onnx-cpu"))
+        remote_yolo = wait_for(
+            lambda: next(
+                i
+                for i in api("state", dict(node_id=node["id"]))["installations"]
+                if i["id"] == "yolo"
+            ),
+            lambda i: i["state"] != "preparing",
+            timeout=240,
+        )
+        assert remote_yolo["state"] == "ready", remote_yolo
+        weights = dict(
+            node_id=node["id"],
+            source="local",
+            plugin_id="yolo",
+            model_id="detect",
+            weight_path=str(fixtures / "end-to-end.onnx"),
+        )
+        preview = api("inspect_model", dict(weights))
+        info = preview["validation"]["extensions"]["modeldock"]["weight_info"]
+        assert info["model_id"] == "end_to_end"
+        detector = api(
+            "create_model",
+            dict(weights, model_id=info["model_id"], weight_sha256=preview["sha256"]),
+        )
+        assert detector["state"] == "ready", detector
+        job = api(
+            "start_task",
+            dict(
+                node_id=node["id"],
+                source="local",
+                model_instance_id=detector["id"],
+                paths=[str(fixtures / "red.png")],
+                mode="single",
+            ),
+        )
+        result = wait_for(
+            lambda: api("task_detail", dict(node_id=node["id"], task_id=job["id"])),
+            lambda t: t["state"] in ("SUCCEEDED", "FAILED"),
+            timeout=90,
+        )
+        assert result["results"][0]["prediction"]["detections"][0]["label"] == "汽车"
         api("install_plugin", dict(node_id=node["id"], plugin_id="timm", profile_id="torch-cpu"))
         remote_timm = wait_for(
             lambda: next(

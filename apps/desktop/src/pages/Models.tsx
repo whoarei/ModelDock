@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Boxes, Plus, ArrowRight, Trash2 } from "lucide-react";
 import { Empty, Badge } from "../components/Status";
 import type { Plugin, Model } from "../types";
+import { imageSize } from "../types";
 interface Props {
   nodeId: string;
   busy: string;
@@ -72,13 +73,28 @@ export default function Models({
                   · {model.task === "classification" ? "图像分类" : "目标检测"}
                 </p>
                 <dl>
+                  {model.validation?.extensions?.modeldock?.weight_info && (
+                    <>
+                      <dt>输入尺寸</dt>
+                      <dd>
+                        {imageSize(
+                          model.validation.extensions.modeldock.weight_info
+                            .input_size,
+                        )}
+                      </dd>
+                    </>
+                  )}
                   <dt>权重大小</dt>
                   <dd>{(model.weight.size / 1024 / 1024).toFixed(2)} MB</dd>
                   <dt>类别映射</dt>
-                  <dd>
+                  <dd title={model.labels?.slice(0, 30).join("、")}>
                     {model.labels
                       ? model.labels.length + " 个类别"
-                      : "使用类别编号"}
+                      : model.validation?.extensions?.modeldock?.weight_info
+                            ?.class_count
+                        ? model.validation.extensions.modeldock.weight_info
+                            .class_count + " 类 · 编号"
+                        : "使用类别编号"}
                   </dd>
                   <dt>SHA-256</dt>
                   <dd className="mono">{model.weight.sha256.slice(0, 12)}…</dd>

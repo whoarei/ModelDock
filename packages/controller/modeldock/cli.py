@@ -4,12 +4,31 @@ import json
 import os
 import platform
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from . import __version__, plugins, store, tasks, results
 
 
 BUILTINS = ("efficientnet", "resnet", "yolo", "timm")
+
+
+@lru_cache(maxsize=16)
+def bundled_version(path, modified_ns):
+    return json.loads(path.read_text(encoding="utf-8-sig"))["version"]
+
+
+def has_builtin_update(plugin):
+    if plugin["id"] not in BUILTINS:
+        return False
+    path = store.resources() / "plugins" / plugin["id"] / "manifest.json"
+    if not path.is_file():
+        return False
+    current = plugin["version"] if plugin.get("cached") else plugin["manifest"]["version"]
+    latest = bundled_version(path, path.stat().st_mtime_ns)
+    if "-" in current or "-" in latest or "+" in current or "+" in latest:
+        return False
+    return tuple(map(int, current.split("."))) < tuple(map(int, latest.split(".")))
 
 
 def initialize():
@@ -201,6 +220,8 @@ def local(command, args):
         return plugins.install(args["plugin_id"], args["profile_id"], args.get("plugin_digest"))
     if command == "uninstall_plugin":
         return plugins.uninstall(args["plugin_id"])
+    if command == "inspect_model":
+        return tasks.create_model(args, inspect_only=True)
     if command == "create_model":
         return tasks.create_model(args)
     if command == "revalidate_model":
@@ -285,13 +306,7 @@ def api(command, args):
     else:
         value = local(command, args)
     if command == "state":
-        value["builtin_updates"] = [
-            p["id"]
-            for p in value["plugins"]
-            if p["id"] in BUILTINS
-            and (p["version"] if p.get("cached") else p["manifest"]["version"]) == "0.1.0"
-            and p["id"] != "resnet"
-        ]
+        value["builtin_updates"] = [p["id"] for p in value["plugins"] if has_builtin_update(p)]
         value["nodes"] = [dict(id="local", name="本机", kind="local")] + store.all_items("node")
     return value
 

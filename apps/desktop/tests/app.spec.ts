@@ -114,6 +114,20 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     const dialog = page.getByRole("dialog", { name: "导入模型" });
     await dialog.getByLabel("模型插件").selectOption(plugin);
     await dialog.getByLabel("实例名称").fill(name);
+    if (plugin === "yolo") {
+      const selector = dialog.getByLabel("支持模型");
+      await expect(selector.locator("option")).toHaveCount(2);
+      await dialog
+        .getByLabel("权重文件", { exact: true })
+        .fill(path.join(fixtures, "end-to-end.onnx"));
+      await expect(selector).toHaveValue("end_to_end");
+      await expect(dialog.getByText(/内置类别 · 行人、汽车/)).toBeVisible();
+      await expect(dialog.getByText(/480 × 320/)).toBeVisible();
+      await expect(dialog.getByText("NMS IoU 阈值")).toHaveCount(0);
+      await page.screenshot({
+        path: testInfo.outputPath("weight-recognition.png"),
+      });
+    }
     for (const [button, file] of [
       ["选择权重文件", weight],
       ["选择类别文件", labels],
@@ -124,6 +138,10 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     }
     if (plugin === "efficientnet")
       await dialog.getByLabel("Top-K 类别数").fill("2");
+    else {
+      await expect(dialog.getByText(/已识别为通用检测/)).toBeVisible();
+      await expect(dialog.getByText(/640 × 640/)).toBeVisible();
+    }
     await dialog
       .getByRole("button", { name: "验证并导入", exact: true })
       .click();

@@ -3,6 +3,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 
 import type {
   Model,
+  Validation,
   Node,
   Params,
   Task,
@@ -46,11 +47,16 @@ type Commands = {
     ByTask & { sample_id?: string; artifact_id?: string },
     { url: string },
   ];
+  inspect_model: [
+    ByPlugin & { model_id: string; weight_path: string; source: string },
+    { validation: Validation; sha256: string },
+  ];
   create_model: [
     ByPlugin & {
       model_id: string;
       name: string;
       weight_path: string;
+      weight_sha256?: string;
       labels_path: string;
       parameters: Params;
       source: string;

@@ -3,6 +3,7 @@ import { api } from "../api";
 import { Puzzle, Loader2, RefreshCw, Cpu } from "lucide-react";
 import { Empty, Badge } from "../components/Status";
 import type { Plugin, Snapshot, Installation } from "../types";
+import { importableModels } from "../types";
 interface Props {
   nodeId: string;
   busy: string;
@@ -30,6 +31,7 @@ export default function Plugins({
       </div>
       <div className="plugin-grid">
         {plugins.map((plugin) => {
+          const models = importableModels(plugin);
           const installation = installations.find((i) => i.id === plugin.id);
           const profiles = plugin.manifest.runtime_profiles.filter(
             (profile) =>
@@ -66,13 +68,11 @@ export default function Plugins({
               </div>
               <div className="supported-label">支持的模型</div>
               <div className="model-tags">
-                {plugin.manifest.models.slice(0, 8).map((m) => (
+                {models.slice(0, 8).map((m) => (
                   <span key={m.id}>{m.name}</span>
                 ))}
-                {plugin.manifest.models.length > 8 && (
-                  <span>
-                    共 {plugin.manifest.models.length} 个配置 · 导入时搜索
-                  </span>
+                {models.length > 8 && (
+                  <span>共 {models.length} 个配置 · 导入时搜索</span>
                 )}
               </div>
               <div className="plugin-runtime">
@@ -177,9 +177,7 @@ export default function Plugins({
                     卸载环境
                   </button>
                 )}
-                <span className="muted small-text">
-                  {plugin.manifest.models.length} 个模型
-                </span>
+                <span className="muted small-text">{models.length} 个模型</span>
               </div>
               {installation?.logs && (
                 <details className="install-logs">

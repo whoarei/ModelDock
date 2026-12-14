@@ -14,7 +14,7 @@ from .results import details as details, export as export
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 
 
-def create_model(args):
+def create_model(args, *, inspect_only=False):
     plugin = store.get("plugin", args["plugin_id"])
     installation = store.get("installation", args["plugin_id"])
     if (
@@ -27,7 +27,11 @@ def create_model(args):
     model = next((m for m in plugin["manifest"]["models"] if m["id"] == args["model_id"]), None)
     if model is None:
         raise ValueError("插件未声明此模型")
+    if inspect_only and model.get("extensions", {}).get("modeldock", {}).get("weight_info") != "1":
+        raise ValueError("此配置不支持自动识别")
     weight = store.cached_file(args["weight_path"])
+    if args.get("weight_sha256") and args["weight_sha256"] != weight["sha256"]:
+        raise ValueError("识别后权重发生变化，请重新选择文件")
     if Path(weight["path"]).suffix.lstrip(".").lower() not in model["weight_formats"]:
         raise ValueError("权重格式与支持模型不一致")
     labels = None
@@ -51,11 +55,15 @@ def create_model(args):
         state="validating",
         created_at=time.time(),
     )
+    if inspect_only:
+        value["inspect_only"] = True
+        validation = run_validation(value, plugin, installation)
+        return dict(validation=validation, sha256=weight["sha256"])
     store.put("model", value["id"], value)
     return validate_model(value, plugin, installation)
 
 
-def validate_model(value, plugin, installation):
+def run_validation(value, plugin, installation):
     descriptor = store.root() / "staging" / (store.uid() + ".json")
     descriptor.parent.mkdir(parents=True, exist_ok=True)
     descriptor.write_text(
@@ -83,17 +91,41 @@ def validate_model(value, plugin, installation):
         )
         if result.returncode:
             raise ValueError((result.stderr or result.stdout or "模型加载失败")[-4000:])
+        validation = json.loads(result.stdout)
+        models = {m["id"]: m for m in plugin["manifest"]["models"]}
+        spec = models[value["model_id"]]
+        if spec.get("extensions", {}).get("modeldock", {}).get("weight_info") == "1":
+            info = validation.get("extensions", {}).get("modeldock", {}).get("weight_info", {})
+            target = models.get(info.get("model_id"), {})
+            common = target.get("extensions", {}).get("modeldock", {})
+            if (
+                info.get("schema_version") != "1"
+                or common.get("weight_info") != "1"
+                or common.get("legacy")
+                or target["task"] != spec["task"]
+                or Path(value["weight"]["path"]).suffix[1:].lower() not in target["weight_formats"]
+                or (not value.get("inspect_only") and target["id"] != spec["id"])
+            ):
+                raise ValueError("插件未返回匹配的权重识别信息")
+            if not value.get("label_artifact"):
+                value["labels"] = info.get("labels")
+        return validation
+    finally:
+        descriptor.unlink(missing_ok=True)
+
+
+def validate_model(value, plugin, installation):
+    try:
+        validation = run_validation(value, plugin, installation)
         value.update(
             state="ready",
-            validation=json.loads(result.stdout),
+            validation=validation,
             validation_fingerprint=installation["fingerprint"],
             plugin_digest=plugin["digest"],
         )
         value.pop("error", None)
     except Exception as exc:
         value.update(state="invalid", error=str(exc))
-    finally:
-        descriptor.unlink(missing_ok=True)
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute(
@@ -198,6 +230,9 @@ def start(args, *, expected_inputs=None, ground_truth=None):
     model_configuration = json.loads(
         (Path(plugin["path"]) / supported["config"]).read_text(encoding="utf-8-sig")
     )
+    if supported.get("extensions", {}).get("modeldock", {}).get("weight_info") == "1":
+        info = instance["validation"]["extensions"]["modeldock"]["weight_info"]
+        model_configuration["input_size"] = info["input_size"]
     inputs = [dict(path=path, sha256=store.digest(path)) for path in files]
     if expected_inputs is not None and inputs != expected_inputs:
         raise ValueError("输入文件已变化，无法按原配置重测")

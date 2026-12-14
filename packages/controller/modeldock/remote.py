@@ -341,7 +341,7 @@ def dispatch(ident, command, args):
     if command == "start_task" and args.get("annotations_path"):
         args["annotations_path"] = upload(value, args["annotations_path"])
     if args.pop("source", "remote") == "local":
-        if command == "create_model":
+        if command in ("create_model", "inspect_model"):
             args["weight_path"] = upload(value, args["weight_path"])
             if args.get("labels_path"):
                 args["labels_path"] = upload(value, args["labels_path"])
