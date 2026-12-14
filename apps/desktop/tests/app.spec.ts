@@ -369,6 +369,53 @@ test("real ONNX workflow: environments, import, predictions, charts, filtering a
     fullPage: true,
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.getByRole("button", { name: "模型管理", exact: true }).click();
+  const original = page
+    .locator(".model-card")
+    .filter({ hasText: detectionName });
+  const edit = page.getByRole("dialog", { name: "编辑模型实例" });
+  await original.screenshot({ path: testInfo.outputPath("model-card.png") });
+  await original.getByRole("button", { name: "编辑模型实例" }).click();
+  await expect(edit.getByLabel("实例名称")).toHaveValue(detectionName);
+  await expect(edit.getByRole("button", { name: "保存" })).toBeDisabled();
+  await edit.getByLabel("实例名称").fill("临时名称");
+  await edit.getByRole("button", { name: "取消" }).click();
+  await original.getByRole("button", { name: "编辑模型实例" }).click();
+  const newName = "自定义检测 " + suffix;
+  await edit.getByLabel("实例名称").fill(newName);
+  await edit.getByLabel("类别映射").selectOption("remove");
+  await edit.getByRole("button", { name: "验证并保存" }).click();
+  await expect(edit).toBeHidden();
+  const edited = page.locator(".model-card").filter({ hasText: newName });
+  await expect(edited).toContainText("2 类 · 编号");
+  await edited.getByRole("button", { name: "编辑模型实例" }).click();
+  await edit.getByLabel("类别映射").selectOption("local");
+  await edit.screenshot({ path: testInfo.outputPath("edit-model.png") });
+  const invalid = page.waitForEvent("filechooser");
+  await edit.getByRole("button", { name: "选择类别文件" }).click();
+  await (
+    await invalid
+  ).setFiles({
+    name: "invalid.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("one"),
+  });
+  await edit.getByRole("button", { name: "验证并保存" }).click();
+  await expect(edit.getByRole("alert")).toContainText("类别文件数量");
+  await expect(edited).toContainText("2 类 · 编号");
+  await edit
+    .getByLabel("类别文件", { exact: true })
+    .fill(path.join(fixtures, "detection-labels.txt"));
+  await edit.getByRole("button", { name: "验证并保存" }).click();
+  await expect(edit).toBeHidden();
+  await expect(edited).toContainText("2 个类别");
+  await edited.getByRole("button", { name: "编辑模型实例" }).click();
+  await edit.getByLabel("实例名称").fill("重命名 " + suffix);
+  await edit.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect(
+    page.locator(".model-card").filter({ hasText: "重命名 " + suffix }),
+  ).toContainText("2 个类别");
   await page.getByRole("button", { name: "测试记录", exact: true }).click();
   for (const name of [colorName, detectionName]) {
     const row = page

@@ -14,6 +14,19 @@ from .results import details as details, export as export
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 
 
+def read_labels(path):
+    if not path:
+        return None, None
+    artifact = store.cached_file(path)
+    try:
+        lines = Path(artifact["path"]).read_text(encoding="utf-8-sig").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError("类别文件必须使用 UTF-8 编码") from exc
+    if not lines or any(not line.strip() for line in lines):
+        raise ValueError("类别文件不能为空或含空行")
+    return [line.strip() for line in lines], artifact
+
+
 def create_model(args, *, inspect_only=False):
     plugin = store.get("plugin", args["plugin_id"])
     installation = store.get("installation", args["plugin_id"])
@@ -34,14 +47,7 @@ def create_model(args, *, inspect_only=False):
         raise ValueError("识别后权重发生变化，请重新选择文件")
     if Path(weight["path"]).suffix.lstrip(".").lower() not in model["weight_formats"]:
         raise ValueError("权重格式与支持模型不一致")
-    labels = None
-    label_artifact = None
-    if args.get("labels_path"):
-        label_artifact = store.cached_file(args["labels_path"])
-        labels = Path(label_artifact["path"]).read_text(encoding="utf-8-sig").splitlines()
-        if not labels or any(not line.strip() for line in labels):
-            raise ValueError("类别文件不能为空或含空行")
-        labels = [line.strip() for line in labels]
+    labels, label_artifact = read_labels(args.get("labels_path"))
     value = dict(
         id=store.uid(),
         name=args.get("name", "").strip() or model["name"],
@@ -114,7 +120,8 @@ def run_validation(value, plugin, installation):
         descriptor.unlink(missing_ok=True)
 
 
-def validate_model(value, plugin, installation):
+def validate_model(original, plugin, installation, *, edited=None):
+    value = dict(original if edited is None else edited)
     try:
         validation = run_validation(value, plugin, installation)
         value.update(
@@ -125,35 +132,49 @@ def validate_model(value, plugin, installation):
         )
         value.pop("error", None)
     except Exception as exc:
+        if edited is not None:
+            detail = str(exc).strip().splitlines()
+            reason = detail[-1] if detail else type(exc).__name__
+            raise ValueError(f"模型验证失败，未保存修改：{reason}") from exc
         value.update(state="invalid", error=str(exc))
+    return save_model(original, value, installation, editing=edited is not None)
+
+
+def save_model(original, value, installation=None, *, editing=False):
     with store.connect() as db:
         db.execute("BEGIN IMMEDIATE")
         current = db.execute(
-            "SELECT value FROM items WHERE kind='installation' AND id=?", (value["plugin_id"],)
+            "SELECT value FROM items WHERE kind='model' AND id=?", (original["id"],)
         ).fetchone()
-        active = json.loads(current[0]) if current else {}
-        if (
-            active.get("state") != "ready"
-            or active.get("fingerprint") != installation["fingerprint"]
-        ):
-            value.update(state="invalid", error="验证期间环境发生变化，请重新验证")
-        changed = db.execute(
+        if not current:
+            raise ValueError("模型实例已删除")
+        if json.loads(current[0]) != original:
+            raise ValueError("模型实例已变化，请刷新后重试")
+        if installation:
+            row = db.execute(
+                "SELECT value FROM items WHERE kind='installation' AND id=?", (value["plugin_id"],)
+            ).fetchone()
+            active = json.loads(row[0]) if row else {}
+            if (
+                active.get("state") != "ready"
+                or active.get("fingerprint") != installation["fingerprint"]
+            ):
+                if editing:
+                    raise ValueError("验证期间环境发生变化，请重新保存")
+                value.update(state="invalid", error="验证期间环境发生变化，请重新验证")
+        db.execute(
             "UPDATE items SET value=? WHERE kind='model' AND id=?",
             (json.dumps(value, ensure_ascii=False), value["id"]),
         )
-        if not changed.rowcount:
-            raise ValueError("验证期间模型实例已删除")
     return value
 
 
-def revalidate(ident):
-    instance = store.get("model", ident)
-    if not instance:
-        raise ValueError("模型实例不存在")
+def validation_environment(instance):
     plugin = store.get("plugin", instance["plugin_id"])
     installation = store.get("installation", instance["plugin_id"])
     if (
-        not installation
+        not plugin
+        or not installation
         or installation["state"] != "ready"
         or installation["plugin_digest"] != plugin["digest"]
     ):
@@ -167,7 +188,37 @@ def revalidate(ident):
         raise ValueError("当前插件不再兼容此实例，请重新导入")
     if store.digest(instance["weight"]["path"]) != instance["weight"]["sha256"]:
         raise ValueError("权重文件发生变化，请重新导入")
-    return validate_model(instance, plugin, installation)
+    return plugin, installation
+
+
+def revalidate(ident):
+    instance = store.get("model", ident)
+    if not instance:
+        raise ValueError("模型实例不存在")
+    return validate_model(instance, *validation_environment(instance))
+
+
+def update_model(args):
+    instance = store.get("model", args["id"])
+    if not instance:
+        raise ValueError("模型实例不存在")
+    if instance["state"] == "validating":
+        raise ValueError("模型正在验证，请稍后重试")
+    revision = instance.get("revision", 0)
+    if args.get("revision", 0) != revision:
+        raise ValueError("模型实例已变化，请重新打开编辑窗口")
+    name = args.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("实例名称不能为空")
+    edited = dict(instance, name=name.strip(), revision=revision + 1)
+    # Omission keeps the mapping. An empty path restores the plugin's defaults.
+    if "labels_path" not in args:
+        return save_model(instance, edited)
+    path = args["labels_path"]
+    if not isinstance(path, str):
+        raise ValueError("类别文件路径无效")
+    edited["labels"], edited["label_artifact"] = read_labels(path)
+    return validate_model(instance, *validation_environment(instance), edited=edited)
 
 
 def image_paths(paths):
@@ -190,10 +241,12 @@ def image_paths(paths):
     return files
 
 
-def start(args, *, expected_inputs=None, ground_truth=None):
-    instance = store.get("model", args["model_instance_id"])
+def start(args, *, expected_inputs=None, ground_truth=None, instance_snapshot=None):
+    instance = instance_snapshot or store.get("model", args["model_instance_id"])
     if not instance or instance["state"] != "ready":
         raise ValueError("请选择已通过加载验证的模型实例")
+    if "model_revision" in args and args["model_revision"] != instance.get("revision", 0):
+        raise ValueError("模型实例已变化，请刷新后重新提交任务")
     plugin = store.get("plugin", instance["plugin_id"])
     installation = store.get("installation", instance["plugin_id"])
     if (
@@ -389,6 +442,7 @@ def retry(ident, task_id=None, sample_id=None):
         ),
         expected_inputs=config["inputs"],
         ground_truth=config.get("ground_truth"),
+        instance_snapshot=config["instance"],
     )
 
 

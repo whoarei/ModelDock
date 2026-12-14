@@ -343,8 +343,8 @@ def dispatch(ident, command, args):
     if args.pop("source", "remote") == "local":
         if command in ("create_model", "inspect_model"):
             args["weight_path"] = upload(value, args["weight_path"])
-            if args.get("labels_path"):
-                args["labels_path"] = upload(value, args["labels_path"])
+        if command in ("create_model", "inspect_model", "update_model") and args.get("labels_path"):
+            args["labels_path"] = upload(value, args["labels_path"])
         if command == "start_task":
             from .tasks import image_paths
             from .video import source

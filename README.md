@@ -38,7 +38,7 @@ Windows x64 上的 EfficientNet、YOLO 和 ResNet ONNX 插件可选择 CPU 或 D
 
 ### 模型管理
 
-集中管理导入的模型实例与验证状态。
+点击模型卡片上的铅笔图标，可修改实例名称，或添加、替换、移除类别文件。类别映射验证通过后才会保存。历史任务重测沿用当时的名称和类别映射。更换权重时，请导入新实例。
 
 ![模型管理：分类与检测模型实例](docs/screenshots/model-management.png)
 

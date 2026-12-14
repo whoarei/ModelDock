@@ -95,6 +95,21 @@ def test_ssh_deploy_upload_and_disconnected_task(
             ),
         )
         assert model["state"] == "ready", model
+        changes = dict(node_id=node["id"], id=model["id"], name="远端分类")
+        labels = tmp_path / "custom.txt"
+        labels.write_text("红\n蓝", encoding="utf-8")
+        edited = api("update_model", dict(changes, source="local", labels_path=str(labels)))
+        assert edited["labels"] == ["红", "蓝"] and edited["weight"] == model["weight"]
+        restored = api(
+            "update_model",
+            dict(
+                changes,
+                source="remote",
+                revision=edited["revision"],
+                labels_path=model["label_artifact"]["path"],
+            ),
+        )
+        assert restored["labels"] == model["labels"]
         api("install_plugin", dict(node_id=node["id"], plugin_id="resnet", profile_id="onnx-cpu"))
         assert (
             wait_for(

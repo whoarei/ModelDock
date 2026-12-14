@@ -19,6 +19,7 @@ type ByPlugin = Target & { plugin_id: string };
 type DownloadId = Target & { id: string };
 export type StartRequest = Target & {
   model_instance_id: string;
+  model_revision?: number;
   paths: string[];
   source: string;
   mode: string;
@@ -81,6 +82,16 @@ type Commands = {
       weight_sha256?: string;
       labels_path: string;
       parameters: Params;
+      source: string;
+    },
+    Model,
+  ];
+  update_model: [
+    Target & {
+      id: string;
+      revision: number;
+      name: string;
+      labels_path?: string;
       source: string;
     },
     Model,

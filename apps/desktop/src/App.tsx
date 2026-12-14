@@ -1,5 +1,6 @@
 import { Badge } from "./components/Status";
 import Models from "./pages/Models";
+import { EditModelForm, LabelsField } from "./components/ModelFields";
 import Plugins from "./pages/Plugins";
 import Nodes from "./pages/Nodes";
 import HistoryView from "./pages/HistoryView";
@@ -45,6 +46,7 @@ import { APP_VERSION } from "./updater";
 import type {
   Sampling,
   Params,
+  Model,
   ModelSpec,
   Snapshot,
   Task,
@@ -183,11 +185,15 @@ export default function App() {
     [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(""),
     [modal, setModal] = useState<
-      null | "model" | "node" | "help" | "fingerprint" | "compare"
+      null | "model" | "editModel" | "node" | "help" | "fingerprint" | "compare"
     >(null);
+  const [editingModel, setEditingModel] = useState<Model | null>(null);
   const [modelDownloading, setModelDownloading] = useState(false);
   function closeModal() {
-    if (!busy || modelDownloading) setModal(null);
+    if (!busy || modelDownloading) {
+      if (modal === "editModel") setError("");
+      setModal(null);
+    }
   }
   const [selectedModel, setSelectedModel] = useState(""),
     [paths, setPaths] = useState<string[]>([]),
@@ -266,7 +272,7 @@ export default function App() {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [busy, modelDownloading]);
+  }, [busy, modelDownloading, modal]);
   const models = snapshot?.models || [],
     plugins = snapshot?.plugins || [],
     tasks = snapshot?.tasks || [],
@@ -438,12 +444,13 @@ export default function App() {
   const imageSummary = imageCount === 1 ? "单图测试" : "批量测试";
   useEffect(() => {
     setAnnotations("");
-  }, [selectedModel, inputs, testMode, source]);
+  }, [selectedModel, currentModel?.revision, inputs, testMode, source]);
   const taskPaths = selection?.paths ?? inputs;
   const request = useMemo(
     () => ({
       node_id: nodeId,
       model_instance_id: selectedModel,
+      model_revision: currentModel?.revision ?? 0,
       paths: taskPaths,
       video,
       mode,
@@ -456,6 +463,7 @@ export default function App() {
     [
       nodeId,
       selectedModel,
+      currentModel?.revision,
       taskPaths,
       video,
       mode,
@@ -1136,6 +1144,11 @@ export default function App() {
               canRunModel={canRunModel}
               readyForPlugin={readyForPlugin}
               openModel={openModel}
+              editModel={(model) => {
+                setError("");
+                setEditingModel(model);
+                setModal("editModel");
+              }}
               setPage={setPage}
               setSelectedModel={setSelectedModel}
               setError={setError}
@@ -1216,6 +1229,7 @@ export default function App() {
             aria-label={
               {
                 model: "导入模型",
+                editModel: "编辑模型实例",
                 node: "添加 SSH 节点",
                 help: "使用说明",
                 fingerprint: "核对主机指纹",
@@ -1228,6 +1242,7 @@ export default function App() {
                 {
                   {
                     model: "导入模型",
+                    editModel: "编辑模型实例",
                     node: "添加 SSH 节点",
                     help: "开始使用 ModelDock",
                     fingerprint: "核对 SSH 主机指纹",
@@ -1249,6 +1264,33 @@ export default function App() {
                 <AlertCircle size={16} />
                 <span>{error}</span>
               </div>
+            )}
+            {modal === "editModel" && editingModel && (
+              <EditModelForm
+                model={editingModel}
+                remote={nodeId !== "local"}
+                ready={readyForPlugin(editingModel.plugin_id)}
+                busy={!!busy}
+                onCancel={closeModal}
+                onError={handleError}
+                onSave={(name, labelsPath, source) =>
+                  perform(
+                    labelsPath === undefined ? "保存模型" : "验证并保存模型",
+                    async () => {
+                      await api("update_model", {
+                        node_id: nodeId,
+                        id: editingModel.id,
+                        revision: editingModel.revision ?? 0,
+                        name,
+                        labels_path: labelsPath,
+                        source,
+                      });
+                      setNotice("模型实例已更新");
+                      setModal(null);
+                    },
+                  )
+                }
+              />
             )}
             {modal === "model" && (
               <form
@@ -1485,38 +1527,19 @@ export default function App() {
                       。不同权重的使用条件以发布方为准。
                     </p>
                   )}
-                <label className="field">
-                  <span>
-                    类别文件 <small>可选 · UTF-8，每行一个类别</small>
-                  </span>
-                  <div className="path-input">
-                    <input
-                      aria-label="类别文件"
-                      placeholder={
-                        nodeId !== "local" && modelSource !== "local"
-                          ? "/data/labels.txt（可选）"
-                          : detected?.labels
-                            ? "可选，覆盖权重内置的类别名称"
-                            : "未提供时使用类别编号"
-                      }
-                      value={labels}
-                      onChange={(e) => setLabels(e.target.value)}
-                    />
-                    {(modelSource === "local" || nodeId === "local") && (
-                      <button
-                        type="button"
-                        aria-label="选择类别文件"
-                        onClick={() =>
-                          pickFiles({ extensions: ["txt"] })
-                            .then((p) => p[0] && setLabels(p[0]))
-                            .catch(handleError)
-                        }
-                      >
-                        <FolderOpen size={17} />
-                      </button>
-                    )}
-                  </div>
-                </label>
+                <LabelsField
+                  value={labels}
+                  onChange={setLabels}
+                  onError={handleError}
+                  remote={nodeId !== "local" && modelSource !== "local"}
+                  placeholder={
+                    nodeId !== "local" && modelSource !== "local"
+                      ? "/data/labels.txt（可选）"
+                      : detected?.labels
+                        ? "可选，覆盖权重内置的类别名称"
+                        : "未提供时使用类别编号"
+                  }
+                />
                 <div className="two-fields">
                   <ParamsFields
                     spec={formSpec}

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { Boxes, Plus, ArrowRight, Trash2 } from "lucide-react";
+import { Boxes, Plus, ArrowRight, Pencil, Trash2 } from "lucide-react";
 import { Empty, Badge } from "../components/Status";
 import type { Plugin, Model } from "../types";
 import { imageSize } from "../types";
@@ -13,6 +13,7 @@ interface Props {
   canRunModel: (model: Model) => boolean;
   readyForPlugin: (id: string) => boolean;
   openModel: () => void;
+  editModel: (model: Model) => void;
   setPage: (page: "workbench") => void;
   setSelectedModel: (id: string) => void;
   setError: (value: string) => void;
@@ -26,6 +27,7 @@ export default function Models({
   canRunModel,
   readyForPlugin,
   openModel,
+  editModel,
   setPage,
   setSelectedModel,
   setError,
@@ -133,6 +135,15 @@ export default function Models({
                   >
                     开始测试
                     <ArrowRight size={15} />
+                  </button>
+                  <button
+                    className="icon-button"
+                    title="编辑模型实例"
+                    aria-label="编辑模型实例"
+                    disabled={!!busy || model.state === "validating"}
+                    onClick={() => editModel(model)}
+                  >
+                    <Pencil size={16} />
                   </button>
                   <button
                     className="icon-button"

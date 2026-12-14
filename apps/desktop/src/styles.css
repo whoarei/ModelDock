@@ -1905,6 +1905,7 @@ tbody tr:last-child td {
   color: #8e9dcc;
 }
 .model-card h3 {
+  overflow-wrap: anywhere;
   font-size: 15px;
   color: #4b6472;
   font-weight: 600;
@@ -1940,6 +1941,12 @@ tbody tr:last-child td {
 .card-actions > .muted,
 .card-actions > .icon-button {
   margin-left: auto;
+}
+.model-card .card-actions {
+  flex-wrap: wrap;
+}
+.model-card .icon-button + .icon-button {
+  margin-left: 0;
 }
 .model-card .button {
   font-size: 10px;

@@ -123,7 +123,7 @@ npm run build --prefix apps/desktop
 
 ```sh
 cd apps/desktop
-npm run tauri -- signer sign --private-key-path <private-key-file> --app-version 0.6.0 <installer.exe>
+npm run tauri -- signer sign --private-key-path <private-key-file> --app-version 0.7.0 <installer.exe>
 cd ../..
 uv run python scripts/release_assets.py <release-dir> --record
 ```

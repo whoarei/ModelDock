@@ -38,7 +38,7 @@ Configure test inputs and inspect detection boxes alongside the result list.
 
 ### Model management
 
-Manage imported model instances and their validation status.
+Use the pencil icon on a model card to rename the instance or add, replace, or remove its label file. Changes to labels are saved only after validation. Retrying a task uses its original name and labels. Import a new instance to use different weights.
 
 ![Model management: classification and detection model instances](docs/screenshots/model-management.png)
 

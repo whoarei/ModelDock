@@ -225,6 +225,8 @@ def local(command, args):
         return tasks.create_model(args, inspect_only=True)
     if command == "create_model":
         return tasks.create_model(args)
+    if command == "update_model":
+        return tasks.update_model(args)
     if command == "revalidate_model":
         return tasks.revalidate(args["id"])
     if command == "delete_model":

@@ -72,6 +72,7 @@ export function imageSize(size?: number[]) {
 }
 export interface Model {
   id: string;
+  revision?: number;
   name: string;
   plugin_id: string;
   model_id: string;
@@ -79,6 +80,7 @@ export interface Model {
   state: string;
   parameters: Params;
   labels?: string[];
+  label_artifact?: { path: string; sha256: string; size: number } | null;
   validation_fingerprint?: string;
   plugin_digest?: string;
   weight: { sha256: string; size: number; path: string };
